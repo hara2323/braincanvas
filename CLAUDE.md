@@ -2,6 +2,12 @@
 BrainCanvas: a desktop canvas app for organizing thoughts with cards, frames, lines and Mermaid, used side by side with Claude Code. Boards are JSON Canvas files in a `.braincanvas/` folder placed in any folder of a repo.
 `docs/design.md` is the source of truth for design decisions. Read it before implementing; update it when a decision changes.
 
+# Commands
+- `npm run dev`: start the app with hot reload. To inspect the window from tools, add `REMOTE_DEBUGGING_PORT=<port>` and use the Chrome DevTools Protocol (port 9222 is often taken by Chrome).
+- `npm test`: unit tests (Vitest). Single file: `npx vitest run tests/<target>.test.ts`.
+- `npm run typecheck`, `npm run lint`, `npm run format`.
+- `npm run build`: typecheck, then production build into `out/`.
+
 # Code Conventions
 - TypeScript strict. Lint with ESLint, format with Prettier (configs from the electron-vite template).
 - File and folder names: kebab-case (`board-file.ts`). React components: PascalCase (`CardNode.tsx`).

@@ -28,5 +28,23 @@ export default defineConfig(
       ...eslintPluginReactRefresh.configs.vite.rules
     }
   },
+  {
+    // src/board は純粋な TypeScript に保つ：同じフォルダのファイル（./）だけを import できる
+    files: ['src/board/**/*.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              regex: '^(?!\\./)',
+              message:
+                'src/board must stay pure TypeScript: import only files in src/board (./), no packages, Node, Electron or other app folders.'
+            }
+          ]
+        }
+      ]
+    }
+  },
   eslintConfigPrettier
 )

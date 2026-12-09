@@ -168,9 +168,28 @@ Tauri から Electron に変えた理由：
 - どの OS でも同じ Chromium で表示されるので、見え方がそろう。Tauri は OS ごとに表示エンジンが違う
 - 引き換えにメモリが少し増える。測り方をそろえた比較では、待機時の差は数十 MB ほど
 
+### 使う部品
+
+2026-12-10 に動かすかドキュメントで確かめて決めた。版は使うフェーズで入れるときに決め、`package.json` に固定する。
+
+| 用途 | 採用 | 理由 |
+|---|---|---|
+| 履歴と控えのデータベース | `node:sqlite`（Electron の中の Node に組み込み） | 追加の部品が要らない。Electron 44 の中の Node 24 で、表の作成と文字・バイナリの読み書きを確かめた。Node 24 では Release candidate |
+| ファイルの見張り | `fs.watch`（Node 標準） | 追加の部品が要らない。Claude の Write・Edit と、名前の差し替えによる書き込みを拾えることを確かめた |
+| Markdown の表示 | react-markdown ＋ remark-gfm | 生の HTML は既定で文字として出し、危ない URL も既定で消す |
+| Mermaid の表示 | mermaid | 既定の安全設定が strict で、出力する SVG を DOMPurify で消毒する |
+| キャンバス | @xyflow/react（React Flow） | 「画面の部品」の行のとおり |
+| 画面操作のテスト | @playwright/test | Electron を起動して操作と画面の写しができる。Electron への対応は公式に experimental |
+
+採らなかったもの：better-sqlite3（Electron 向けに組み直す手間がかかり、`node:sqlite` で足りる）、chokidar（`fs.watch` で足りる）。
+
+見張りで守ること：
+
+- 盤面ファイルではなく、置き場所のフォルダを見張る。Claude もアプリも、一時ファイルに書いてから名前を差し替えるため、ファイルを見張ると差し替えた後に外れる
+- 同じ変化が 2 回届くことがあるので、中身のハッシュを比べて重ねて扱わない。アプリ自身の書き込みも同じハッシュで見分ける
+
 ## 未決
 
 - 履歴で残す版の数 N（仮に 20。設定で変えられるようにする）
-- Markdown・Mermaid の表示と、データベースに使う部品（コードの段で確かめて選ぶ）
 - 標準の Markdown にない表現（トグル、コールアウトなど）の書き方。Notion 風のコマンドと一緒に決める
 - 後のフェーズの順番

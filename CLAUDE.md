@@ -24,6 +24,7 @@ BrainCanvas: a desktop canvas app for organizing thoughts with cards, frames, li
 
 # Workflow
 - One GitHub issue, branch and PR per implementation phase.
+- Implement a phase in small steps: after each step, show the result and settle its details with the user before moving on.
 - Manual testing with real boards: `~/study_dir/research/cap_milestone_checker/.braincanvas/`.
 
 # Constraints

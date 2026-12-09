@@ -1,0 +1,24 @@
+# Project Overview
+BrainCanvas: a desktop canvas app for organizing thoughts with cards, frames, lines and Mermaid, used side by side with Claude Code. Boards are JSON Canvas files in a `.braincanvas/` folder placed in any folder of a repo.
+`docs/design.md` is the source of truth for design decisions. Read it before implementing; update it when a decision changes.
+
+# Code Conventions
+- TypeScript strict. Lint with ESLint, format with Prettier (configs from the electron-vite template).
+- File and folder names: kebab-case (`board-file.ts`). React components: PascalCase (`CardNode.tsx`).
+- Unit tests: `tests/<target>.test.ts` (Vitest). E2E tests: `tests/e2e/` (Playwright).
+- Do not name files after dependencies (`mermaid.ts`, `electron.ts`).
+
+# Architecture
+- Layout follows electron-vite conventions: do not move `src/main/`, `src/preload/`, `src/renderer/index.html`, `src/renderer/src/`. Build output `out/` and packages `dist/` are git-ignored.
+- `src/board/`: board rules (JSON Canvas read/write, card placement, version policy). Pure TypeScript: no imports from Electron, Node or React.
+- `main` and `renderer` may import `board`; `board` imports nothing from the app. `renderer` reaches files only through the preload API.
+- `tests/fixtures/`: sample boards with generic content.
+- `bin/braincanvas`: CLI launcher. `skills/braincanvas/SKILL.md`: Claude Code skill that teaches agents the board format.
+- Create folders only when needed. Split `src/main/` or `src/renderer/src/` into role folders once a group of related files appears.
+
+# Workflow
+- One GitHub issue, branch and PR per implementation phase.
+- Manual testing with real boards: `~/study_dir/research/cap_milestone_checker/.braincanvas/`.
+
+# Constraints
+- Never enable raw HTML rendering of card Markdown (e.g. `rehype-raw`). If HTML is needed, pass it through a sanitizer. Keep the renderer without direct Node access (`contextIsolation` on, `nodeIntegration` off).

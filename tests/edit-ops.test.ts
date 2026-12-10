@@ -57,7 +57,9 @@ describe('readEditOps', () => {
       return result.ok ? undefined : result.error
     }
     expect(error('')).toBe('操作がありません')
-    expect(error('{"op": "put", "items": ["c"]}\n{"op": ')).toBe('2 行目が JSON として読めません')
+    expect(error('{"op": "put", "items": ["c"]}\n{"op": ')).toMatch(
+      /^2 行目が JSON として読めません（/
+    )
     expect(error('[{"op": "put"')).toBe('操作の配列が JSON として読めません')
     expect(error('{"op": "move", "id": "c"}')).toBe(
       '1 番目の操作：op は frame・put・delete・text・color・rename・line のどれかにしてください'

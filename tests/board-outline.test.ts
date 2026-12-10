@@ -157,6 +157,14 @@ describe('formatOutline', () => {
     )
   })
 
+  it('線の端の名前がほかのノードと同じなら、id を添える', () => {
+    const text = outline({
+      nodes: [card('a', 0, 0, '## None'), card('b', 0, 200, '## None'), card('c', 400, 0, '## CV')],
+      edges: [line('l', 'c', 'b')]
+    })
+    expect(text.split('\n')).toContain('  l  ## CV → ## None（b）')
+  })
+
   it('名前のない枠と空の枠も出す', () => {
     expect(outline({ nodes: [frame('f', 0, 0, 100, 100)], edges: [] })).toBe(
       ['カード 0・枠 1・線 0。一番上は縦 1 列', '枠（名前なし） f  空', ''].join('\n')

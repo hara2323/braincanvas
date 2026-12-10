@@ -89,7 +89,8 @@ export function formatOutline(board: Board, options: OutlineOptions = {}): Outli
   for (const item of roots) writeTreeNode(out, item, 0, options.text === true)
   if (lines.length > 0) {
     out.push('線')
-    for (const line of lines) out.push(INDENT + describeLine(line, byId))
+    const endNames = lineEndNames(board.nodes)
+    for (const line of lines) out.push(INDENT + describeLine(line, endNames))
   }
   if (unplaced.length > 0) {
     out.push('まだ置かれていないノード（アプリで開くと置かれる）')
@@ -195,13 +196,23 @@ function colorNote(color: CanvasColor | undefined): string {
   return `色 ${PRESET_COLOR_NAMES[color] ?? color}`
 }
 
-/** 線を 1 行で：id、両端（カードは 1 行目、枠は名前）、向き、ラベル、色 */
-function describeLine(line: Line, byId: ReadonlyMap<string, BoardNode>): string {
-  const end = (id: string): string => {
-    const node = byId.get(id)
-    if (node === undefined) return id
-    return node.type === 'group' ? frameName(node) : firstLine(node.text, LINE_END_MAX)
-  }
+/** 線の端に出す名前（カードは 1 行目、枠は名前）。同じ名前のノードがほかにもあれば、id を添える */
+function lineEndNames(nodes: readonly BoardNode[]): Map<string, string> {
+  const nameOf = (node: BoardNode): string =>
+    node.type === 'group' ? frameName(node) : firstLine(node.text, LINE_END_MAX)
+  const uses = new Map<string, number>()
+  for (const node of nodes) uses.set(nameOf(node), (uses.get(nameOf(node)) ?? 0) + 1)
+  return new Map(
+    nodes.map((node) => {
+      const name = nameOf(node)
+      return [node.id, (uses.get(name) ?? 0) > 1 ? `${name}（${node.id}）` : name]
+    })
+  )
+}
+
+/** 線を 1 行で：id、両端、向き、ラベル、色 */
+function describeLine(line: Line, endNames: ReadonlyMap<string, string>): string {
+  const end = (id: string): string => endNames.get(id) ?? id
   const arrow =
     line.fromEnd === 'arrow'
       ? line.toEnd === 'arrow'

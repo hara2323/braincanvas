@@ -48,6 +48,7 @@ import { CardEditingContext } from '../board-elements/card-editing'
 import { FrameEditingContext } from '../board-elements/frame-editing'
 import { SaveGeometryContext } from '../board-elements/geometry-save'
 import { LineEditingContext } from '../board-elements/line-editing'
+import { useFrameDrag } from './use-frame-drag'
 import { MAX_ZOOM, MIN_ZOOM, useWheelZoom } from './use-wheel-zoom'
 import {
   ContextMenu,
@@ -102,14 +103,6 @@ function withColor(node: BoardFlowNode, color: CanvasColor | undefined): BoardFl
   return node.type === 'card'
     ? { ...node, data: { ...node.data, color } }
     : { ...node, data: { ...node.data, color } }
-}
-
-/** 枠と一緒に動かしている、枠の中のノード。動かし始めたときの位置で持つ */
-interface FrameDrag {
-  /** 動かしている枠の 1 つ。この枠の動いた量だけ中のノードを動かす */
-  anchorId: string
-  anchorStart: XYPosition
-  members: BoardFlowNode[]
 }
 
 interface LoadedBoard {
@@ -188,7 +181,6 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editingLineId, setEditingLineId] = useState<string | null>(null)
   const [editingFrameId, setEditingFrameId] = useState<string | null>(null)
-  const frameDrag = useRef<FrameDrag | null>(null)
   // 空いている所からドラッグして、四角で選んでいる途中か
   const boxSelecting = useRef(false)
   // 右クリックのメニューを当てるノード。右クリックしたときに覚え（pending）、メニューが開いたら移す
@@ -406,44 +398,9 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
     [editingFrameId, finishFrameLabel]
   )
 
-  // 枠を動かし始めたら、その枠の中にすっかり入っているノードを覚えておき、一緒に動かす
-  const startFrameDrag = (dragged: BoardFlowNode[]): void => {
-    const anchor = dragged.find((node) => node.type === 'frame')
-    const members = anchor === undefined ? [] : nodesInside(dragged, nodes)
-    frameDrag.current =
-      anchor === undefined || members.length === 0
-        ? null
-        : { anchorId: anchor.id, anchorStart: { ...anchor.position }, members }
-  }
-
+  // 枠を動かすときは、中にすっかり入っているノードも一緒に動かす。
   // ドラッグを離したら、動かしたノード（複数のときは全部。枠の中のノードも）の位置を保存する
-  const finishDrag = (dragged: BoardFlowNode[]): void => {
-    const members = moveFrameMembers(dragged)
-    frameDrag.current = null
-    saveStep([...dragged, ...members].map(toGeometryEdit))
-  }
-
-  /** 枠の動いた量だけ中のノードを動かし、動かした後の中のノードを返す */
-  const moveFrameMembers = (dragged: BoardFlowNode[]): BoardFlowNode[] => {
-    const drag = frameDrag.current
-    const anchor = dragged.find((node) => node.id === drag?.anchorId)
-    if (drag === null || anchor === undefined) return []
-    const dx = anchor.position.x - drag.anchorStart.x
-    const dy = anchor.position.y - drag.anchorStart.y
-    const moved = new Map(
-      drag.members.map((member) => [
-        member.id,
-        { x: member.position.x + dx, y: member.position.y + dy }
-      ])
-    )
-    setNodes((current) =>
-      current.map((node) => {
-        const position = moved.get(node.id)
-        return position === undefined ? node : { ...node, position }
-      })
-    )
-    return drag.members.map((member) => ({ ...member, position: moved.get(member.id)! }))
-  }
+  const frameDrag = useFrameDrag(nodes, setNodes, (moved) => saveStep(moved.map(toGeometryEdit)))
 
   // 線を足す。足した線を選び、下のバーで矢印をすぐ変えられるようにする
   const addLine = (fromNode: string, toNode: string): void => {
@@ -715,13 +672,13 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
                   onNodesChange={onNodesChange}
                   onEdgesChange={onEdgesChange}
                   // 枠を動かすときは、中にすっかり入っているノードも一緒に動かす
-                  onNodeDragStart={(_event, _node, dragged) => startFrameDrag(dragged)}
-                  onNodeDrag={(_event, _node, dragged) => moveFrameMembers(dragged)}
-                  onNodeDragStop={(_event, _node, dragged) => finishDrag(dragged)}
+                  onNodeDragStart={(_event, _node, dragged) => frameDrag.start(dragged)}
+                  onNodeDrag={(_event, _node, dragged) => frameDrag.move(dragged)}
+                  onNodeDragStop={(_event, _node, dragged) => frameDrag.finish(dragged)}
                   // 四角で選んだあとは、選んだもの全体を囲む四角をつまんで動かす。ノードを動かすときと同じに扱う
-                  onSelectionDragStart={(_event, dragged) => startFrameDrag(dragged)}
-                  onSelectionDrag={(_event, dragged) => moveFrameMembers(dragged)}
-                  onSelectionDragStop={(_event, dragged) => finishDrag(dragged)}
+                  onSelectionDragStart={(_event, dragged) => frameDrag.start(dragged)}
+                  onSelectionDrag={(_event, dragged) => frameDrag.move(dragged)}
+                  onSelectionDragStop={(_event, dragged) => frameDrag.finish(dragged)}
                   // 四角で選び終えたら、両端とも選んだノードにある線を選ぶ
                   onSelectionStart={() => {
                     boxSelecting.current = true

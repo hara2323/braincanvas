@@ -1,7 +1,7 @@
 // 盤面と React Flow の間の変換
 import { MarkerType } from '@xyflow/react'
 import type { SetGeometryEdit } from '../../../board/board-edit'
-import type { Board, Line, LineSide } from '../../../board/board-model'
+import type { Board, BoardNode, Line, LineSide } from '../../../board/board-model'
 import type { CardFlowNode } from './CardNode'
 import type { FrameFlowNode } from './FrameNode'
 import type { LineFlowEdge } from './LineEdge'
@@ -36,6 +36,16 @@ export function toFlowNodes(board: Board): BoardFlowNode[] {
     }
     return { ...common, type: 'card', data: { text: node.text, color } }
   })
+}
+
+/** ノードを盤面のカードか枠に戻す（toFlowNodes の逆）。位置と大きさは今のもの */
+export function toBoardNode(node: BoardFlowNode): BoardNode {
+  const color = node.data.color === undefined ? {} : { color: node.data.color }
+  if (node.type === 'frame') {
+    const label = node.data.label === undefined ? {} : { label: node.data.label }
+    return { id: node.id, type: 'group', ...toBox(node), ...label, ...color }
+  }
+  return { id: node.id, type: 'text', text: node.data.text, ...toBox(node), ...color }
 }
 
 /** 動かすノード（moving）のうちの枠の中に、すっかり入っているノード。moving に入っているものは含めない。

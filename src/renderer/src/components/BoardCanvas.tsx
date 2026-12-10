@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import {
   Background,
   ConnectionMode,
@@ -20,6 +20,7 @@ import {
   type BoardEdit,
   type StackMove
 } from '../../../board/board-edit'
+import { pasteEdits, pickCopy, placeCopy, readCopy, toCopyText } from '../../../board/board-copy'
 import { parseBoard } from '../../../board/board-file'
 import type { CanvasColor, Line, LineEnd } from '../../../board/board-model'
 import BottomBar, { type BarSelection } from './BottomBar'
@@ -29,6 +30,7 @@ import LineEdge, { type LineFlowEdge } from './LineEdge'
 import {
   FRAME_Z_INDEX,
   nodesInside,
+  toBoardNode,
   toFlowEdges,
   toFlowNodes,
   toGeometryEdit,
@@ -60,6 +62,11 @@ const WHEEL_ZOOM_SPEED = 0.002
 
 // 線を枠につなぐのは、枠の縁からこの幅（画面の px）までの内側か、枠の名前の上で離したときだけ
 const FRAME_EDGE_MARGIN = 16
+
+/** 書いている途中の欄（カードの中身、枠の名前、線のラベル）での操作か */
+function isTyping(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest('textarea, input') !== null
+}
 
 /** 線を離した所にあるノードの id。枠の中の空いている所や、何もない所なら undefined */
 function nodeAtDropPoint(clientX: number, clientY: number): string | undefined {
@@ -188,6 +195,8 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
     LineFlowEdge
   >()
   const flowRef = useRef<HTMLDivElement>(null)
+  // マウスが盤面の上にあるときの位置（画面の座標）。盤面の外なら null。貼る場所に使う
+  const pointer = useRef<XYPosition | null>(null)
 
   // マウスのホイールは、ポインタの所を中心に拡大・縮小する。トラックパッドの 2 本指は React Flow が画面を動かす
   // （panOnScroll）。ピンチと ⌘＋スクロールは React Flow が拡大・縮小する。
@@ -233,7 +242,7 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key !== 'Escape' || event.isComposing) return
-      if (event.target instanceof Element && event.target.closest('textarea, input')) return
+      if (isTyping(event.target)) return
       clearSelection()
     }
     window.addEventListener('keydown', onKeyDown)
@@ -513,6 +522,71 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
     save([{ type: 'move-nodes', ids, to }])
   }
 
+  // コピー（⌘C）：選んでいるカードと枠に、選んだ枠の中にすっかり入っているものを足し、両端とも入っている線と一緒に
+  // JSON Canvas の形でクリップボードに書く。コピーしたノードの id を返す。
+  // 書いている途中の欄の中や、ノードを選んでいないときは何もせず、文字のコピーに任せる
+  const copySelection = (event: ClipboardEvent): string[] | null => {
+    if (isTyping(event.target) || selectedNodes.length === 0 || event.clipboardData === null) {
+      return null
+    }
+    const ids = new Set(
+      [...selectedNodes, ...nodesInside(selectedNodes, nodes)].map((node) => node.id)
+    )
+    const copy = pickCopy({ nodes: nodes.map(toBoardNode), edges: lines }, ids)
+    event.clipboardData.setData('text/plain', toCopyText(copy))
+    event.preventDefault()
+    return [...ids]
+  }
+  const onCopy = useEffectEvent((event: ClipboardEvent) => {
+    copySelection(event)
+  })
+  // 切り取り（⌘X）：コピーしたもの（枠の中のものも）を消す。消したノードにつながる線も消える
+  const onCut = useEffectEvent((event: ClipboardEvent) => {
+    const ids = copySelection(event)
+    if (ids !== null) void deleteElements({ nodes: ids.map((id) => ({ id })) })
+  })
+  // 貼り付け（⌘V）：全体の真ん中をマウスの位置（盤面の外なら見えている範囲の真ん中）に合わせて貼り、
+  // 貼ったものだけを選ぶ。JSON Canvas の形でない文字は貼らない
+  const onPaste = useEffectEvent((event: ClipboardEvent) => {
+    if (path === null || isTyping(event.target)) return
+    const copy = readCopy(event.clipboardData?.getData('text/plain') ?? '')
+    const flow = flowRef.current
+    if (copy === null || flow === null) return
+    event.preventDefault()
+    const box = flow.getBoundingClientRect()
+    const at = pointer.current ?? { x: box.left + box.width / 2, y: box.top + box.height / 2 }
+    const placed = placeCopy(copy, screenToFlowPosition(at), usedIds())
+    const pasted = toFlowNodes(placed).map((node) => ({ ...node, selected: true }))
+    setNodes((current) => {
+      const deselected = current.map((node) =>
+        node.selected ? { ...node, selected: false } : node
+      )
+      const lastFrame = deselected.findLastIndex((node) => node.type === 'frame')
+      return [
+        ...deselected.slice(0, lastFrame + 1),
+        ...pasted.filter((node) => node.type === 'frame'),
+        ...deselected.slice(lastFrame + 1),
+        ...pasted.filter((node) => node.type === 'card')
+      ]
+    })
+    setLines((current) => [...current, ...placed.edges])
+    setSelectedLineIds(new Set(placed.edges.map((line) => line.id)))
+    save(pasteEdits(placed))
+  })
+  useEffect(() => {
+    const copy = (event: ClipboardEvent): void => onCopy(event)
+    const cut = (event: ClipboardEvent): void => onCut(event)
+    const paste = (event: ClipboardEvent): void => onPaste(event)
+    document.addEventListener('copy', copy)
+    document.addEventListener('cut', cut)
+    document.addEventListener('paste', paste)
+    return () => {
+      document.removeEventListener('copy', copy)
+      document.removeEventListener('cut', cut)
+      document.removeEventListener('paste', paste)
+    }
+  }, [])
+
   // カードか枠を右クリックしたら、メニューを当てるノードを覚える。選んでいるものを右クリックしたら選んでいるもの全部、
   // 選んでいないものを右クリックしたら、それだけを選んで当てる
   const onNodeContextMenu = (node: BoardFlowNode): void => {
@@ -574,6 +648,12 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
               <ContextMenuTrigger className="h-full w-full">
                 <ReactFlow
                   ref={flowRef}
+                  onMouseMove={(event) => {
+                    pointer.current = { x: event.clientX, y: event.clientY }
+                  }}
+                  onMouseLeave={() => {
+                    pointer.current = null
+                  }}
                   nodes={nodes}
                   edges={edges}
                   onNodesChange={onNodesChange}

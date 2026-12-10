@@ -13,11 +13,17 @@ interface PaneTabsProps {
   side: 'left' | 'right'
   onSelect: (path: string) => void
   onClose: (path: string) => void
+  /** タブをつまんで動かし始めたとき・終えたとき（落とす先は BoardPanes が受ける） */
+  onDragTab: (path: string) => void
+  onDragTabEnd: () => void
   /** 左右に分ける。渡したとき（1 画面のとき）だけ帯の右端にボタンを出す */
   onSplit?: () => void
   /** この画面を閉じる。渡したとき（2 画面のとき）だけ帯の右端にボタンを出す */
   onClosePane?: () => void
 }
+
+// ドラッグで運ぶタブの種類。カードの入力欄などが文字として受け取らないよう、text/plain にはしない
+const TAB_DRAG_TYPE = 'application/x-braincanvas-tab'
 
 /** タブに出す名前。同じ画面に同じ名前の盤面が並ぶときは、置き場所のフォルダを添える */
 function tabLabel(path: string, pane: Pane, boards: readonly BoardEntry[]): string {
@@ -52,7 +58,8 @@ function BarButton({
   )
 }
 
-// 画面の上のタブの帯。押すとその盤面を表に出し、× で閉じる。右端に、左右に分ける・画面を閉じるボタン
+// 画面の上のタブの帯。押すとその盤面を表に出し、× で閉じる。つまんで動かすと、分けたりもう一方の画面へ移したりできる。
+// 右端に、左右に分ける・画面を閉じるボタン
 function PaneTabs({
   pane,
   boards,
@@ -60,6 +67,8 @@ function PaneTabs({
   side,
   onSelect,
   onClose,
+  onDragTab,
+  onDragTabEnd,
   onSplit,
   onClosePane
 }: PaneTabsProps): React.JSX.Element {
@@ -84,6 +93,13 @@ function PaneTabs({
                 current && marked && 'shadow-[inset_0_2px_0_0_var(--primary)]'
               )}
               onClick={() => onSelect(path)}
+              draggable
+              onDragStart={(event) => {
+                event.dataTransfer.setData(TAB_DRAG_TYPE, path)
+                event.dataTransfer.effectAllowed = 'move'
+                onDragTab(path)
+              }}
+              onDragEnd={onDragTabEnd}
             >
               <span className="truncate">{tabLabel(path, pane, boards)}</span>
               <button

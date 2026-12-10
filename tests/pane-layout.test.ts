@@ -6,6 +6,7 @@ import {
   closeTab,
   focusPane,
   keepBoards,
+  moveTab,
   openBoard,
   selectTab,
   splitPane,
@@ -101,6 +102,29 @@ describe('splitPane・closePane', () => {
   it('画面を閉じると、そのタブをもう一方の画面の後ろへ移す', () => {
     expect(show(closePane(parse('a* | > b* c'), 1))).toBe('> a* b c')
     expect(show(closePane(parse('> - | b* c'), 1))).toBe('> b* c')
+  })
+})
+
+describe('moveTab', () => {
+  it('2 画面のとき、もう一方の画面へ移して表にし、そちらを使う', () => {
+    expect(show(moveTab(parse('> a* b | c*'), 'b', 1))).toBe('a* | > c b*')
+  })
+  it('分けたばかりの空の画面へも移せる', () => {
+    expect(show(moveTab(parse('> a* b | -'), 'b', 1))).toBe('a* | > b*')
+  })
+  it('最後のタブを移した画面は閉じる', () => {
+    expect(show(moveTab(parse('> a* | c*'), 'a', 1))).toBe('> c a*')
+  })
+  it('1 画面のとき、画面の数を渡すと右に分けて移す', () => {
+    expect(show(moveTab(parse('> a b*'), 'b', 1))).toBe('a* | > b*')
+  })
+  it('1 画面でタブが 1 つなら分けない', () => {
+    expect(show(moveTab(parse('> a*'), 'a', 1))).toBe('> a*')
+  })
+  it('同じ画面や、ない画面へは移さない', () => {
+    expect(show(moveTab(parse('> a* b | c*'), 'b', 0))).toBe('> a* b | c*')
+    expect(show(moveTab(parse('> a* b | c*'), 'b', 2))).toBe('> a* b | c*')
+    expect(show(moveTab(parse('> a* b | c*'), 'x', 1))).toBe('> a* b | c*')
   })
 })
 

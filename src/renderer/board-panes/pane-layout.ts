@@ -101,6 +101,19 @@ export function closePane(layout: PaneLayout, paneIndex: number): PaneLayout {
   return { panes: [pane], active: 0 }
 }
 
+/** タブ path を画面 to へ移して表にし、そちらを使う（タブのドラッグ）。
+ * to が今の画面の数（1 画面のときの 1）なら、右に画面を作って移す。ただしタブが 1 つだけなら分けない。
+ * 同じ画面や、ない画面へは移さない */
+export function moveTab(layout: PaneLayout, path: string, to: number): PaneLayout {
+  const from = layout.panes.findIndex((pane) => pane.tabs.includes(path))
+  if (from < 0 || from === to) return layout
+  if (to === layout.panes.length && layout.panes[from].tabs.length < 2) return layout
+  const target = to === layout.panes.length ? splitPane(layout) : focusPane(layout, to)
+  // 分けられなかった（もう 2 画面）か、ない画面のときは、使う画面が to にならない
+  if (target.active !== to) return layout
+  return openBoard(target, path)
+}
+
 /** paths にない盤面（一覧を読み直して消えていた盤面）のタブを閉じる */
 export function keepBoards(layout: PaneLayout, paths: ReadonlySet<string>): PaneLayout {
   const panes = layout.panes.map((pane) =>

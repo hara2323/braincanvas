@@ -19,6 +19,8 @@ interface BoardPanesProps {
   /** 開いたフォルダの中の盤面（タブの名前に使う） */
   boards: readonly BoardEntry[]
   onChange: (update: (layout: PaneLayout) => PaneLayout) => void
+  /** 左の一覧を開く。渡したとき（一覧を閉じている間）だけ、左の画面のタブの帯にボタンを出す */
+  onShowList?: () => void
 }
 
 /** タブを落とす先。タブをつまんでいる間だけ置き、上に来たら薄く色を付ける */
@@ -62,7 +64,7 @@ function DropZone({
 // 出すのは表のタブだけ（裏のタブは作らない）。戻ったときは、離れたときの位置と拡大を出す。
 // 画面の中を押すとその画面を使う。⌘Z・Esc・Delete・コピーと貼り付けは、使っている画面にだけ効く。
 // タブを盤面の右半分へ運ぶと右に分けて移し、2 画面のときはもう一方の画面へ運ぶと移す
-function BoardPanes({ layout, boards, onChange }: BoardPanesProps): React.JSX.Element {
+function BoardPanes({ layout, boards, onChange, onShowList }: BoardPanesProps): React.JSX.Element {
   // つまんで運んでいるタブと、その画面の番号
   const [dragging, setDragging] = useState<{ path: string; from: number } | null>(null)
   const dropTo = (to: number): void => {
@@ -102,6 +104,7 @@ function BoardPanes({ layout, boards, onChange }: BoardPanesProps): React.JSX.El
             onDragTabEnd={() => setDragging(null)}
             onSplit={split ? undefined : () => onChange(splitPane)}
             onClosePane={split ? () => onChange((current) => closePane(current, index)) : undefined}
+            onShowList={index === 0 ? onShowList : undefined}
           />
           <div className="relative min-h-0 flex-1">
             <BoardCanvas

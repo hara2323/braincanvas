@@ -94,4 +94,28 @@ describe('alignNodes', () => {
     const other = card('other', 20, 220)
     expect(positions(alignNodes([F, inner], [other], 'top'))).toEqual(['inner 150,100'])
   })
+
+  // 外の枠 F（x 0〜400）の中に枠 G（x 200〜350）、G の中にカード N。F と G を一緒に選ぶ
+  const outer = frame('F', 0, 0, 400, 300)
+  const inner = frame('G', 200, 50, 150, 150)
+  const content = card('N', 220, 70, 50, 50)
+
+  it('入れ子の枠を一緒に選んだら、中身は一番内側の選んだ枠と同じだけ動く', () => {
+    // 右揃え：囲む四角の右は 700。F は +300、G は +350。N は G と同じだけ動き、G の中に残る
+    const X = card('X', 600, 0)
+    expect(positions(alignNodes([outer, inner, X], [content], 'right'))).toEqual([
+      'F 300,0',
+      'G 550,50',
+      'N 570,70'
+    ])
+  })
+
+  it('一番内側の選んだ枠が動かなければ、外の枠が動いても中身は動かない', () => {
+    // 左右の真ん中：囲む四角は x 0〜550 で真ん中は 275。G はもう真ん中にあって動かず、F は +75
+    const X = card('X', 450, 0)
+    expect(positions(alignNodes([outer, inner, X], [content], 'center-x'))).toEqual([
+      'F 75,0',
+      'X 225,0'
+    ])
+  })
 })

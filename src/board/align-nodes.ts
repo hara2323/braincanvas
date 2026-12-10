@@ -25,7 +25,8 @@ export function canAlign(mode: AlignMode, count: number): boolean {
 /**
  * 選んだノード（selected）を mode で揃え、位置が変わるノードの新しい位置（整数に丸める）を返す。
  * 基準は選んだもの全体を囲む四角。等間隔は、真ん中の位置の順に並べ、最初と最後を動かさずに間の隙間を同じにする。
- * 動いた枠の中にすっかり入っていた、選んでいないノード（others）も、枠と同じだけ動かす（枠のドラッグと同じ）
+ * 動いた枠の中にすっかり入っていた、選んでいないノード（others）も、枠と同じだけ動かす（枠のドラッグと同じ）。
+ * 選んだ枠の中に選んだ枠があるときは、一番内側の枠に合わせる（その枠が動かなければ動かさない）
  */
 export function alignNodes(
   selected: readonly AlignNode[],
@@ -39,16 +40,25 @@ export function alignNodes(
     const to = aligned.get(node.id)
     if (to !== undefined && (to.x !== node.x || to.y !== node.y)) moved.set(node.id, to)
   }
-  // 動いた枠の中身を、枠と同じだけ動かす。2 つの枠に入っているものは、先に見た枠に合わせる
-  for (const frame of selected) {
-    const to = moved.get(frame.id)
-    if (!frame.frame || to === undefined) continue
-    for (const node of others) {
-      if (moved.has(node.id) || !boxContains(frame, node)) continue
-      moved.set(node.id, { x: node.x + to.x - frame.x, y: node.y + to.y - frame.y })
-    }
+  // 選んでいないノードは、それがすっかり入っている選んだ枠のうち一番内側の枠と同じだけ動かす。
+  // 外の枠に合わせると、外と内の枠の動きが違うとき、中身が内側の枠からはみ出す
+  const frames = selected.filter((node) => node.frame)
+  for (const node of others) {
+    const frame = innermost(frames.filter((candidate) => boxContains(candidate, node)))
+    const to = frame === undefined ? undefined : moved.get(frame.id)
+    if (frame === undefined || to === undefined) continue
+    moved.set(node.id, { x: node.x + to.x - frame.x, y: node.y + to.y - frame.y })
   }
   return moved
+}
+
+/** 一番内側の枠（面積が一番小さいもの。同じなら先のもの）。なければ undefined */
+function innermost(frames: readonly AlignNode[]): AlignNode | undefined {
+  const area = (frame: AlignNode): number => frame.width * frame.height
+  return frames.reduce<AlignNode | undefined>(
+    (best, frame) => (best === undefined || area(frame) < area(best) ? frame : best),
+    undefined
+  )
 }
 
 /** 選んだノードそれぞれの、揃えた後の位置 */

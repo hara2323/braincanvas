@@ -1,4 +1,54 @@
 {
-  "nodes": [],
-  "edges": []
+  "nodes": [
+    {
+      "id": "card-intro",
+      "type": "text",
+      "text": "## 見本の盤面\n\nBrainCanvas の表示を確かめるための盤面です。",
+      "x": 0,
+      "y": 0,
+      "width": 320,
+      "height": 140
+    },
+    {
+      "id": "card-todo",
+      "type": "text",
+      "text": "### やること\n\n- 盤面を開く\n- カードを読む\n- 線でつなぐ",
+      "x": 400,
+      "y": 0,
+      "width": 260,
+      "height": 180,
+      "color": "4"
+    },
+    {
+      "id": "card-table",
+      "type": "text",
+      "text": "| 項目 | 状態 |\n|---|---|\n| 表示 | 作成中 |\n| 編集 | まだ |",
+      "x": 0,
+      "y": 220,
+      "width": 320,
+      "height": 160
+    },
+    {
+      "id": "card-code",
+      "type": "text",
+      "text": "```ts\nconst folder = await window.braincanvas.openFolder()\n```",
+      "x": 400,
+      "y": 260,
+      "width": 360,
+      "height": 120
+    }
+  ],
+  "edges": [
+    {
+      "id": "edge-intro-todo",
+      "fromNode": "card-intro",
+      "toNode": "card-todo",
+      "label": "次に"
+    },
+    {
+      "id": "edge-intro-table",
+      "fromNode": "card-intro",
+      "toNode": "card-table"
+    }
+  ]
 }

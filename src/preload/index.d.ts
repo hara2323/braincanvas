@@ -5,6 +5,7 @@ declare global {
     /** preload が出す API（src/preload/index.ts） */
     braincanvas: {
       openFolder(): Promise<OpenedFolder | null>
+      readBoard(path: string): Promise<string>
     }
   }
 }

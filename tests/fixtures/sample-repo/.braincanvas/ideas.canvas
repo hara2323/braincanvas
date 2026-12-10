@@ -1,4 +1,42 @@
 {
-  "nodes": [],
-  "edges": []
+  "nodes": [
+    {
+      "id": "frame-ideas",
+      "type": "group",
+      "label": "案",
+      "x": 0,
+      "y": 0,
+      "width": 660,
+      "height": 260
+    },
+    {
+      "id": "card-cache",
+      "type": "text",
+      "text": "### 案 A\n\nよく読む結果を手元に取っておく",
+      "x": 40,
+      "y": 60,
+      "width": 240,
+      "height": 140,
+      "color": "1"
+    },
+    {
+      "id": "card-index",
+      "type": "text",
+      "text": "### 案 B\n\n探す順番を見直す",
+      "x": 380,
+      "y": 60,
+      "width": 240,
+      "height": 140,
+      "color": "5"
+    }
+  ],
+  "edges": [
+    {
+      "id": "edge-cache-index",
+      "fromNode": "card-cache",
+      "toNode": "card-index",
+      "fromEnd": "arrow",
+      "label": "比べる"
+    }
+  ]
 }

@@ -1,9 +1,13 @@
 import { app, shell, BrowserWindow, dialog, ipcMain } from 'electron'
+import { readFile } from 'node:fs/promises'
 import { join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 import type { OpenedFolder } from '../board/board-entry'
 import { findBoards } from './board-search'
+
+// 今開いているフォルダで見つけた盤面。画面から読めるのはここにある盤面だけ
+let knownBoardPaths = new Set<string>()
 
 function createWindow(): void {
   // Create the browser window.
@@ -60,7 +64,17 @@ app.whenReady().then(() => {
       : await dialog.showOpenDialog(options)
     if (result.canceled || result.filePaths.length === 0) return null
     const root = result.filePaths[0]
-    return { root, boards: await findBoards(root) }
+    const boards = await findBoards(root)
+    knownBoardPaths = new Set(boards.map((board) => board.path))
+    return { root, boards }
+  })
+
+  // 一覧にある盤面ファイルの中身を返す
+  ipcMain.handle('read-board', async (_event, path: unknown): Promise<string> => {
+    if (typeof path !== 'string' || !knownBoardPaths.has(path)) {
+      throw new Error('一覧にない盤面は読めない')
+    }
+    return readFile(path, 'utf8')
   })
 
   createWindow()

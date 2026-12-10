@@ -1,4 +1,29 @@
 {
-  "nodes": [],
-  "edges": []
+  "nodes": [
+    {
+      "id": "card-flow",
+      "type": "text",
+      "text": "```mermaid\nflowchart LR\n  A[受け付け] --> B[確かめる] --> C[保存]\n```",
+      "x": 0,
+      "y": 0,
+      "width": 420,
+      "height": 160
+    },
+    {
+      "id": "card-note",
+      "type": "text",
+      "text": "保存の前に、書く直前の中身を読み直す。",
+      "x": 0,
+      "y": 220,
+      "width": 420,
+      "height": 80
+    }
+  ],
+  "edges": [
+    {
+      "id": "edge-flow-note",
+      "fromNode": "card-flow",
+      "toNode": "card-note"
+    }
+  ]
 }

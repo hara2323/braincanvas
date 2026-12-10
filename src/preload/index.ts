@@ -4,7 +4,9 @@ import type { OpenedFolder } from '../board/board-entry'
 // 画面から使える API。必要なものだけを window.braincanvas に出す
 const api = {
   /** フォルダを選ぶ画面を出し、その中の盤面の一覧を返す。やめたら null */
-  openFolder: (): Promise<OpenedFolder | null> => ipcRenderer.invoke('open-folder')
+  openFolder: (): Promise<OpenedFolder | null> => ipcRenderer.invoke('open-folder'),
+  /** 一覧にある盤面ファイルの中身を返す */
+  readBoard: (path: string): Promise<string> => ipcRenderer.invoke('read-board', path)
 }
 
 contextBridge.exposeInMainWorld('braincanvas', api)

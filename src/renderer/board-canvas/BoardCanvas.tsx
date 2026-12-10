@@ -11,6 +11,7 @@ import {
 } from '@xyflow/react'
 import '@xyflow/react/style.css'
 import { BringToFront, LayerArrowDown, LayerArrowUp, SendToBack } from 'lucide-react'
+import { alignNodes, type AlignMode } from '../../board/align-nodes'
 import { changedIds } from '../../board/board-diff'
 import { createId, insertInStack, type BoardEdit, type Geometry } from '../../board/board-edit'
 import { parseBoard } from '../../board/board-file'
@@ -28,6 +29,7 @@ import {
   NEW_CARD_SIZE,
   NEW_FRAME_SIZE,
   isFrameNode,
+  toAlignNode,
   toBoardNode,
   toFlowEdges,
   toFlowNodes,
@@ -487,6 +489,22 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
   }
 
   // 選んでいるもの全部を消す。消すと React Flow から onDelete に届く
+  // 選んでいるカード・枠を揃え、自分の操作として保存する。動いた枠の中のものも一緒に動かす
+  const alignSelection = (mode: AlignMode): void => {
+    const selectedIds = new Set(selectedNodes.map((node) => node.id))
+    const others = nodes.filter((node) => !selectedIds.has(node.id))
+    const moved = alignNodes(selectedNodes.map(toAlignNode), others.map(toAlignNode), mode)
+    if (moved.size === 0) return
+    const withMoved = (node: BoardFlowNode): BoardFlowNode => {
+      const position = moved.get(node.id)
+      return position === undefined ? node : { ...node, position }
+    }
+    setNodes((current) => current.map(withMoved))
+    saveStep(
+      nodes.filter((node) => moved.has(node.id)).map((node) => toGeometryEdit(withMoved(node)))
+    )
+  }
+
   const deleteSelection = (): void => {
     void deleteElements({
       nodes: selectedNodes.map(({ id }) => ({ id })),
@@ -632,6 +650,7 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
                       onAddFrame={addFrame}
                       selection={barSelection}
                       onSetLineEnds={setLineEnds}
+                      onAlign={alignSelection}
                       onSetColor={setColor}
                       onDelete={deleteSelection}
                     />

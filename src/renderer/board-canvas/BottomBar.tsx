@@ -1,5 +1,13 @@
 import { Panel } from '@xyflow/react'
 import {
+  AlignCenterHorizontal,
+  AlignCenterVertical,
+  AlignEndHorizontal,
+  AlignEndVertical,
+  AlignHorizontalSpaceAround,
+  AlignStartHorizontal,
+  AlignStartVertical,
+  AlignVerticalSpaceAround,
   Ban,
   Minus,
   MoveHorizontal,
@@ -8,6 +16,7 @@ import {
   StickyNote,
   Trash2
 } from 'lucide-react'
+import { canAlign, type AlignMode } from '../../board/align-nodes'
 import type { CanvasColor, Line, LineEnd } from '../../board/board-model'
 import { PRESET_COLORS } from '../board-elements/canvas-color'
 import { Button } from '../ui/Button'
@@ -26,11 +35,25 @@ interface BottomBarProps {
   /** 選んでいるもの。あればバーがその編集に替わる */
   selection: BarSelection | null
   onSetLineEnds: (id: string, fromEnd: LineEnd, toEnd: LineEnd) => void
+  /** 選んでいるカード・枠を揃える */
+  onAlign: (mode: AlignMode) => void
   /** 選んでいるもの全部の色を変える。null なら色を消す */
   onSetColor: (color: CanvasColor | null) => void
   /** 選んでいるもの全部を消す */
   onDelete: () => void
 }
+
+// 揃えるボタン。並びは左・左右の真ん中・右、上・上下の真ん中・下、横・縦の等間隔
+const ALIGN_CHOICES = [
+  { mode: 'left', label: '左揃え', Icon: AlignStartVertical },
+  { mode: 'center-x', label: '左右の真ん中に揃える', Icon: AlignCenterVertical },
+  { mode: 'right', label: '右揃え', Icon: AlignEndVertical },
+  { mode: 'top', label: '上揃え', Icon: AlignStartHorizontal },
+  { mode: 'center-y', label: '上下の真ん中に揃える', Icon: AlignCenterHorizontal },
+  { mode: 'bottom', label: '下揃え', Icon: AlignEndHorizontal },
+  { mode: 'distribute-x', label: '横に等間隔', Icon: AlignHorizontalSpaceAround },
+  { mode: 'distribute-y', label: '縦に等間隔', Icon: AlignVerticalSpaceAround }
+] as const satisfies readonly { mode: AlignMode; label: string; Icon: unknown }[]
 
 type ArrowChoice = 'none' | 'one' | 'both'
 
@@ -110,12 +133,14 @@ function ColorChoices({ color, onChoose }: ColorChoicesProps): React.JSX.Element
 }
 
 // キャンバスの下の中央に浮かぶバー。何も選んでいないときは「足す」ボタン、
-// 何か選んでいるときは色と「消す」、線を 1 本だけ選んでいるときはその前に矢印も並べる
+// 何か選んでいるときは色と「消す」、線を 1 本だけ選んでいるときはその前に矢印も並べる。
+// カード・枠を 2 つ以上選んでいるときは、色の前に揃えるボタン（3 つ以上なら等間隔も）を並べる
 function BottomBar({
   onAddCard,
   onAddFrame,
   selection,
   onSetLineEnds,
+  onAlign,
   onSetColor,
   onDelete
 }: BottomBarProps): React.JSX.Element {
@@ -123,6 +148,10 @@ function BottomBar({
     selection !== null && selection.nodes.length === 0 && selection.lines.length === 1
       ? selection.lines[0]
       : null
+  const alignChoices =
+    selection === null
+      ? []
+      : ALIGN_CHOICES.filter(({ mode }) => canAlign(mode, selection.nodes.length))
   return (
     <Panel position="bottom-center">
       <div className="flex items-center gap-1 rounded-xl border bg-background p-1 shadow-md">
@@ -173,6 +202,24 @@ function BottomBar({
                     </Button>
                   )
                 })}
+                <div className="mx-1 h-5 w-px bg-border" />
+              </>
+            )}
+            {alignChoices.length > 0 && (
+              <>
+                <span className="px-2 text-xs text-muted-foreground">揃える</span>
+                {alignChoices.map(({ mode, label, Icon }) => (
+                  <Button
+                    key={mode}
+                    variant="ghost"
+                    size="icon-sm"
+                    title={label}
+                    aria-label={label}
+                    onClick={() => onAlign(mode)}
+                  >
+                    <Icon />
+                  </Button>
+                ))}
                 <div className="mx-1 h-5 w-px bg-border" />
               </>
             )}

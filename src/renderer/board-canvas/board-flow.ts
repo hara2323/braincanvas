@@ -1,5 +1,6 @@
 // 盤面と React Flow の間の変換
 import { MarkerType } from '@xyflow/react'
+import type { AlignNode } from '../../board/align-nodes'
 import type { SetGeometryEdit } from '../../board/board-edit'
 import type { Board, BoardNode, Line, LineSide } from '../../board/board-model'
 import type { CardFlowNode } from '../board-elements/CardNode'
@@ -167,6 +168,11 @@ export function toFlowEdges(
 /** ノードの今の位置と大きさを、保存する編集にする */
 export function toGeometryEdit(node: BoardFlowNode): SetGeometryEdit {
   return { type: 'set-geometry', id: node.id, ...toBox(node) }
+}
+
+/** 揃える決まり（align-nodes）に渡す形にする */
+export function toAlignNode(node: BoardFlowNode): AlignNode {
+  return { id: node.id, frame: node.type === 'frame', ...toBox(node) }
 }
 
 function toBox(node: BoardFlowNode): Box {

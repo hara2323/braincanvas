@@ -8,6 +8,8 @@ import { nodesInside, toBoardNode, toFlowNodes, type BoardFlowNode } from './boa
 import { isTyping } from './typing-target'
 
 interface BoardClipboardOptions {
+  /** 使っている画面か。使っていない画面はコピー・切り取り・貼り付けを受けない */
+  active: boolean
   /** 盤面を開いているか。開いていなければ保存先がないので貼らない */
   canPaste: boolean
   nodes: BoardFlowNode[]
@@ -30,6 +32,7 @@ interface PointerTracking {
 /** ⌘C・⌘X・⌘V。OS のクリップボードに JSON Canvas の形（nodes と edges）の文字で書き、読む。
  * 書いている途中の欄の中では、文字のコピー・切り取り・貼り付けに任せる */
 export function useBoardClipboard({
+  active,
   canPaste,
   nodes,
   lines,
@@ -79,6 +82,7 @@ export function useBoardClipboard({
     addElements(toFlowNodes(placed), placed.edges, pasteEdits(placed))
   })
   useEffect(() => {
+    if (!active) return
     const copy = (event: ClipboardEvent): void => onCopy(event)
     const cut = (event: ClipboardEvent): void => onCut(event)
     const paste = (event: ClipboardEvent): void => onPaste(event)
@@ -90,7 +94,7 @@ export function useBoardClipboard({
       document.removeEventListener('cut', cut)
       document.removeEventListener('paste', paste)
     }
-  }, [])
+  }, [active])
 
   return {
     onMouseMove: (event) => {

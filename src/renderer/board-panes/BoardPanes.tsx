@@ -3,7 +3,14 @@ import type { Viewport } from '@xyflow/react'
 import type { BoardEntry } from '../../board/board-entry'
 import BoardCanvas from '../board-canvas/BoardCanvas'
 import PaneTabs from './PaneTabs'
-import { closeTab, selectTab, type PaneLayout } from './pane-layout'
+import {
+  closePane,
+  closeTab,
+  focusPane,
+  selectTab,
+  splitPane,
+  type PaneLayout
+} from './pane-layout'
 
 interface BoardPanesProps {
   layout: PaneLayout
@@ -12,8 +19,9 @@ interface BoardPanesProps {
   onChange: (update: (layout: PaneLayout) => PaneLayout) => void
 }
 
-// 盤面を出す画面。上にタブの帯、その下に表のタブの盤面を出す。
-// 出すのは表のタブだけ（裏のタブは作らない）。戻ったときは、離れたときの位置と拡大を出す
+// 盤面を出す画面（1 つか左右 2 つ）。それぞれ上にタブの帯、その下に表のタブの盤面を出す。
+// 出すのは表のタブだけ（裏のタブは作らない）。戻ったときは、離れたときの位置と拡大を出す。
+// 画面の中を押すとその画面を使う。⌘Z・Esc・Delete・コピーと貼り付けは、使っている画面にだけ効く
 function BoardPanes({ layout, boards, onChange }: BoardPanesProps): React.JSX.Element {
   // 盤面ごとの、離れたときの画面の位置と拡大。キャンバスが離れるときに書き込む
   const [viewports] = useState(() => new Map<string, Viewport>())
@@ -24,18 +32,40 @@ function BoardPanes({ layout, boards, onChange }: BoardPanesProps): React.JSX.El
     for (const path of viewports.keys()) if (!open.has(path)) viewports.delete(path)
   }, [layout, viewports])
 
+  const split = layout.panes.length > 1
   return (
     <div className="flex h-full">
       {layout.panes.map((pane, index) => (
-        <section key={index} className="flex min-w-0 flex-1 flex-col">
+        <section
+          key={index}
+          className={`flex min-w-0 flex-1 flex-col ${index > 0 ? 'border-l' : ''}`}
+          // 画面の中（タブの帯も）を押したら、その画面を使う。中の部品が押されたことを止めても効くように、先に受ける
+          onMouseDownCapture={() => onChange((current) => focusPane(current, index))}
+        >
           <PaneTabs
             pane={pane}
             boards={boards}
+            marked={split && index === layout.active}
+            side={index === 0 ? 'left' : 'right'}
             onSelect={(path) => onChange((current) => selectTab(current, index, path))}
             onClose={(path) => onChange((current) => closeTab(current, index, path))}
+            onSplit={split ? undefined : () => onChange(splitPane)}
+            onClosePane={split ? () => onChange((current) => closePane(current, index)) : undefined}
           />
-          <div className="min-h-0 flex-1">
-            <BoardCanvas boardPath={pane.current} viewports={viewports} />
+          <div className="relative min-h-0 flex-1">
+            <BoardCanvas
+              boardPath={pane.current}
+              viewports={viewports}
+              active={index === layout.active}
+            />
+            {/* 分けたばかりの空の画面には、開き方を出す（タブがないので使っている印も出ない） */}
+            {split && pane.current === null && (
+              <p className="pointer-events-none absolute inset-x-0 top-1/3 text-center text-sm text-muted-foreground">
+                {index === layout.active
+                  ? '一覧で盤面を押すと、ここに開きます'
+                  : 'ここを押してから一覧で盤面を押すと、ここに開きます'}
+              </p>
+            )}
           </div>
         </section>
       ))}

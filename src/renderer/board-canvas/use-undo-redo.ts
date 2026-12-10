@@ -4,6 +4,8 @@ import type { BoardHistory } from './board-history'
 import { isTyping } from './typing-target'
 
 interface UndoRedoOptions {
+  /** 使っている画面か。使っていない画面は ⌘Z を受けない（2 画面のとき、もう一方が受ける） */
+  active: boolean
   /** この盤面の取り消し・やり直しの記録。盤面を開いていなければ null（何もしない） */
   history: BoardHistory | null
   /** ファイルに保存し、それを元に戻す編集と、外から変わっていて当てなかった所があったかを返す
@@ -27,7 +29,13 @@ interface UndoRedo {
  * 書いている途中の欄では、文字の取り消し・やり直しに任せる。
  * 戻したら、盤面をファイルから読み直して出し直す。自分の操作の後に外から変わった所は戻さず、そのことを知らせる。
  * 1 回分が全部戻せなかったときも、その 1 回分を使ったことにする（もっと前の操作を黙って戻さない） */
-export function useUndoRedo({ history, saveEdits, reload, onFail }: UndoRedoOptions): UndoRedo {
+export function useUndoRedo({
+  active,
+  history,
+  saveEdits,
+  reload,
+  onFail
+}: UndoRedoOptions): UndoRedo {
   const [keptExternal, setKeptExternal] = useState(false)
   const noticeTimer = useRef<number | undefined>(undefined)
   const showKept = (): void => {
@@ -79,10 +87,11 @@ export function useUndoRedo({ history, saveEdits, reload, onFail }: UndoRedoOpti
     travel(direction)
   })
   useEffect(() => {
+    if (!active) return
     const onKeyDown = (event: KeyboardEvent): void => onUndoKey(event)
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [])
+  }, [active])
 
   return { keptExternal }
 }

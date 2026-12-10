@@ -1,11 +1,12 @@
 import { useEffect, useEffectEvent, useRef } from 'react'
 import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete'
-import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
+import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { indentUnit } from '@codemirror/language'
 import { EditorState, type Extension } from '@codemirror/state'
 import { EditorView, keymap } from '@codemirror/view'
 import { editorLook } from './editor-look'
+import { listIndentKeymap } from './list-indent'
 import { renumberOnEdit } from './list-numbering'
 import { markdownFormatKeymap } from './markdown-commands'
 
@@ -18,8 +19,8 @@ interface CardEditorProps {
 // 閉じる括弧を足す文字。' は英文のアポストロフィ（don't など）で邪魔になるので外す
 const CLOSE_BRACKETS = ['(', '[', '{', '"']
 
-// Tab の字下げの幅。空白 4 つなら、`- ` の下でも `1. ` の下でも入れ子のリストとして読まれる
-const INDENT = '    '
+// CodeMirror が字下げに使う幅。Tab・⇧Tab で下げる幅は list-indent.ts が決める（同じ空白 2 つ）
+const INDENT = '  '
 
 /** カードの入力欄で使う CodeMirror の機能。
  * Markdown の書き方の補助（リストを Enter で続ける・印だけの行の Backspace・
@@ -41,7 +42,7 @@ function cardEditorExtensions(): Extension {
       ...closeBracketsKeymap,
       ...defaultKeymap,
       ...historyKeymap,
-      indentWithTab
+      ...listIndentKeymap
     ]),
     editorLook,
     EditorView.contentAttributes.of({ 'aria-label': 'カードの中身（Markdown）' })

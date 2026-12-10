@@ -1,13 +1,16 @@
 import { useEffect, useState } from 'react'
 import type { OpenedFolder } from '../board/board-entry'
-import BoardCanvas from './board-canvas/BoardCanvas'
 import BoardList from './board-list/BoardList'
 import NewBoardDialog from './board-list/NewBoardDialog'
+import BoardPanes from './board-panes/BoardPanes'
+import { EMPTY_LAYOUT, activeBoard, keepBoards, openBoard } from './board-panes/pane-layout'
 
-// メイン画面：左に盤面の一覧、右に盤面のキャンバス
+// メイン画面：左に盤面の一覧、右に盤面の画面（タブで切り替える）
 function App(): React.JSX.Element {
   const [folder, setFolder] = useState<OpenedFolder | null>(null)
-  const [selectedPath, setSelectedPath] = useState<string | null>(null)
+  // 画面とタブ。一覧で押した盤面は、使っている画面のタブに開く
+  const [layout, setLayout] = useState(EMPTY_LAYOUT)
+  const selectedPath = activeBoard(layout)
   // 新しい盤面を作る画面を出しているか
   const [creating, setCreating] = useState(false)
 
@@ -22,11 +25,11 @@ function App(): React.JSX.Element {
     const opened = await window.braincanvas.openFolder()
     if (opened === null) return
     setFolder(opened)
-    setSelectedPath(null)
+    setLayout(EMPTY_LAYOUT)
   }
 
   // 開いたフォルダの中を探し直し、一覧を作り直す（外で増えた・消えた盤面を出す）。
-  // 開いている盤面が消えていたら閉じる
+  // 消えていた盤面のタブは閉じる
   const reloadBoards = async (): Promise<void> => {
     let reloaded: OpenedFolder
     try {
@@ -36,13 +39,13 @@ function App(): React.JSX.Element {
       return
     }
     setFolder(reloaded)
-    setSelectedPath((path) => (reloaded.boards.some((board) => board.path === path) ? path : null))
+    setLayout((current) => keepBoards(current, new Set(reloaded.boards.map((board) => board.path))))
   }
 
   // 作った盤面は、読み直した一覧に入れて開く
   const openCreated = (opened: OpenedFolder, path: string): void => {
     setFolder(opened)
-    setSelectedPath(path)
+    setLayout((current) => openBoard(current, path))
     setCreating(false)
   }
 
@@ -57,10 +60,10 @@ function App(): React.JSX.Element {
         onOpenFolder={openFolder}
         onReload={() => void reloadBoards()}
         onNewBoard={() => setCreating(true)}
-        onSelect={setSelectedPath}
+        onSelect={(path) => setLayout((current) => openBoard(current, path))}
       />
       <main className="min-w-0 flex-1">
-        <BoardCanvas boardPath={selectedPath} />
+        <BoardPanes layout={layout} boards={folder?.boards ?? []} onChange={setLayout} />
       </main>
       {creating && (
         <NewBoardDialog

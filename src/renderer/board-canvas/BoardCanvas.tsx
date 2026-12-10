@@ -7,7 +7,8 @@ import {
   ReactFlowProvider,
   useNodesState,
   useReactFlow,
-  type ResizeParams
+  type ResizeParams,
+  type Viewport
 } from '@xyflow/react'
 import '@xyflow/react/style.css'
 import { BringToFront, LayerArrowDown, LayerArrowUp, SendToBack } from 'lucide-react'
@@ -88,6 +89,9 @@ function nodeAtDropPoint(clientX: number, clientY: number): string | undefined {
 interface BoardCanvasProps {
   /** 選んだ盤面ファイルのパス。選んでいなければ null */
   boardPath: string | null
+  /** 盤面ごとの、離れたときの画面の位置と拡大（タブを替えて戻ったときに出す）。
+   * 離れるときに書き込む。覚えていない盤面は、全体が見えるように合わせる */
+  viewports?: Map<string, Viewport>
 }
 
 /** ノードの色を変えたもの。color が undefined なら色を消す */
@@ -120,8 +124,8 @@ interface LoadedBoard {
   lines: Line[]
 }
 
-// 右のキャンバス。選んだ盤面を読んで、編集できるように並べる
-function BoardCanvas({ boardPath }: BoardCanvasProps): React.JSX.Element {
+// 盤面のキャンバス。選んだ盤面を読んで、編集できるように並べる
+function BoardCanvas({ boardPath, viewports }: BoardCanvasProps): React.JSX.Element {
   // 読み終えた盤面。パスと一緒に持ち、切り替えの途中で前の盤面が混ざらないようにする
   const [loaded, setLoaded] = useState<LoadedBoard | null>(null)
   const [failedPath, setFailedPath] = useState<string | null>(null)
@@ -151,12 +155,13 @@ function BoardCanvas({ boardPath }: BoardCanvasProps): React.JSX.Element {
 
   return (
     <div className="relative h-full">
-      {/* 盤面ごとに作り直し、全体が見えるように合わせる */}
+      {/* 盤面ごとに作り直し、全体が見えるように合わせる（離れたときの位置を覚えていればそれを出す） */}
       <ReactFlowProvider key={current?.path ?? 'none'}>
         <BoardView
           path={current?.path ?? null}
           initialNodes={current?.nodes ?? []}
           initialLines={current?.lines ?? []}
+          viewports={viewports}
         />
       </ReactFlowProvider>
       {failedPath !== null && failedPath === boardPath && (
@@ -173,10 +178,16 @@ interface BoardViewProps {
   path: string | null
   initialNodes: BoardFlowNode[]
   initialLines: Line[]
+  viewports?: Map<string, Viewport>
 }
 
 // 盤面 1 つ分のキャンバス。足す、書く、つなぐ、動かす、大きさを変えるたびに、すぐファイルに保存する
-function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.JSX.Element {
+function BoardView({
+  path,
+  initialNodes,
+  initialLines,
+  viewports
+}: BoardViewProps): React.JSX.Element {
   const [nodes, setNodes, onNodesChange] = useNodesState<BoardFlowNode>(initialNodes)
   const [lines, setLines] = useState<Line[]>(initialLines)
   const {
@@ -199,10 +210,20 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
   const [editingFrameId, setEditingFrameId] = useState<string | null>(null)
   // 足したばかりで、まだ書き終えていないカード。空のまま書き終えたら消す
   const justAddedId = useRef<string | null>(null)
-  const { screenToFlowPosition, deleteElements, getNodes } = useReactFlow<
+  const { screenToFlowPosition, deleteElements, getNodes, getViewport } = useReactFlow<
     BoardFlowNode,
     LineFlowEdge
   >()
+  // 離れるとき（タブを替える・閉じる）の画面の位置と拡大を覚える。戻ったときはそれを出す。
+  // 覚えた位置は開いたときに 1 回だけ読む（開発用の StrictMode は作った直後に片付けをまねるので、
+  // そのとき覚えた位置で、開いたときの全体表示を止めないように）
+  const [savedViewport] = useState(() => (path === null ? undefined : viewports?.get(path)))
+  useEffect(() => {
+    if (path === null || viewports === undefined) return
+    return () => {
+      viewports.set(path, getViewport())
+    }
+  }, [path, viewports, getViewport])
   const flowRef = useRef<HTMLDivElement>(null)
   useWheelZoom(flowRef)
 
@@ -638,7 +659,8 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
                   panOnDrag={[1, 2]}
                   minZoom={MIN_ZOOM}
                   maxZoom={MAX_ZOOM}
-                  fitView
+                  fitView={savedViewport === undefined}
+                  defaultViewport={savedViewport}
                   forceColorMode="light"
                 >
                   <Background />

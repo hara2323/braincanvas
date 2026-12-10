@@ -14,6 +14,8 @@ export const SHOT_MAX_EDGE = 2576
 export const SHOT_MAX_TOKENS = 4784
 /** 撮る範囲で、ノードのまわりに足す余白（盤面の座標） */
 export const SHOT_MARGIN = 20
+/** 名前のある枠の上に足す高さ。名前は枠の左上の外に出る（文字の行の高さ 20 と間 4）ので、その分も写す */
+export const FRAME_LABEL_SPACE = 24
 
 /** 何を撮った画像か。board は盤面全体（1 枚に収まったとき）、overview は分けたときの縮めた全体図 */
 export type ShotKind = 'board' | 'overview' | 'frame' | 'outside'
@@ -84,10 +86,12 @@ function region(box: Geometry, scale: number, fields: RegionFields): ShotRegion 
   }
 }
 
-/** ノードの群れを囲む四角に、まわりの余白を足して整数にしたもの */
-function boundsWithMargin(nodes: readonly Geometry[]): Geometry {
+/** ノードの群れを囲む四角に、まわりの余白を足して整数にしたもの。名前のある枠は、上に出る名前も含める */
+function boundsWithMargin(nodes: readonly BoardNode[]): Geometry {
+  const labelSpace = (node: BoardNode): number =>
+    node.type === 'group' && node.label !== undefined ? FRAME_LABEL_SPACE : 0
   const left = Math.min(...nodes.map((node) => node.x)) - SHOT_MARGIN
-  const top = Math.min(...nodes.map((node) => node.y)) - SHOT_MARGIN
+  const top = Math.min(...nodes.map((node) => node.y - labelSpace(node))) - SHOT_MARGIN
   const right = Math.max(...nodes.map((node) => node.x + node.width)) + SHOT_MARGIN
   const bottom = Math.max(...nodes.map((node) => node.y + node.height)) + SHOT_MARGIN
   return {

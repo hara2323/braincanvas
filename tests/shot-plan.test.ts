@@ -84,7 +84,8 @@ describe('planShots', () => {
   })
 
   it('収まらない盤面は、縮めた全体図、一番外側の枠ごと（読む順）、枠の外のカードに分ける', () => {
-    // 幅 6300（0.5 倍で 3150px）は長い辺の上限を超える。F2 は F1 より上にあるので先に来る
+    // 幅 6300（0.5 倍で 3150px）は長い辺の上限を超える。F2 は F1 より上にあるので先に来る。
+    // 名前のある枠は、上に出る名前の分（24）も写す
     const result = plan(
       board(
         frame('F1', 0, 200, 2000, 1000, '入力'),
@@ -100,13 +101,13 @@ describe('planShots', () => {
       '枠の外のカード'
     ])
     expect(result.regions.slice(1).map(brief)).toEqual([
-      '枠「出力」 2980,-20 2040x1040 @0.5',
-      '枠「入力」 -20,180 2040x1040 @0.5',
+      '枠「出力」 2980,-44 2040x1064 @0.5',
+      '枠「入力」 -20,156 2040x1064 @0.5',
       '枠の外のカード 5980,-20 300x160 @0.5'
     ])
     // 全体図は、盤面全体を上限に収まる一番大きい倍率で撮る
     const overview = result.regions[0]
-    expect(overview).toMatchObject({ x: -20, y: -20, width: 6300, height: 1240 })
+    expect(overview).toMatchObject({ x: -20, y: -44, width: 6300, height: 1264 })
     expect(overview.scale).toBeLessThan(0.5)
     expect(withinLimits(overview)).toBe(true)
     expect(result.regions.every(withinLimits)).toBe(true)
@@ -197,10 +198,10 @@ describe('planShots で枠を選ぶ', () => {
 
   it('名前でも id でも選べ、収まればその枠だけを 1 枚にする', () => {
     expect(plan(target, { frame: '入力' }).regions.map(brief)).toEqual([
-      '枠「入力」 -20,-20 1040x540 @0.5'
+      '枠「入力」 -20,-44 1040x564 @0.5'
     ])
     expect(plan(target, { frame: 'F3' }).regions.map(brief)).toEqual([
-      '枠「出力」 3980,-20 1040x540 @0.5'
+      '枠「出力」 3980,-44 1040x564 @0.5'
     ])
   })
 
@@ -237,8 +238,8 @@ describe('planShots で枠を選ぶ', () => {
 })
 
 describe('describeRegion', () => {
-  it('名前のない枠は id を添える', () => {
+  it('名前のない枠は id を添える（名前が出ないので、上に名前の分を足さない）', () => {
     const result = plan(board(frame('X', 0, 0, 1000, 500)), { frame: 'X' })
-    expect(describeRegion(result.regions[0])).toBe('名前のない枠（X）')
+    expect(result.regions.map(brief)).toEqual(['名前のない枠（X） -20,-20 1040x540 @0.5'])
   })
 })

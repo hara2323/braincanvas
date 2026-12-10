@@ -90,15 +90,39 @@
   .card-markdown ul {
     @apply list-disc pl-5;
   }
+  /* 箇条書きの印は段ごとに ● → ○ → ■（それより深い段も ■） */
+  .card-markdown :is(ul, ol) ul {
+    @apply list-[circle];
+  }
+  .card-markdown :is(ul, ol) :is(ul, ol) ul {
+    @apply list-[square];
+  }
   .card-markdown ol {
     @apply list-decimal pl-5;
   }
-  /* チェックリストは点を付けず、チェック欄を点の代わりにする */
-  .card-markdown ul:has(> .task-list-item) {
-    @apply list-none pl-1;
+  /* チェックリストの項目は点を付けず、チェック欄を点の位置に出す（左へずらす。14px の欄と 4px の隙間）。
+     文字の位置と下げる幅は箇条書きと同じになる。同じリストの中のチェックでない項目には点が残る */
+  .card-markdown .task-list-item {
+    @apply list-none;
   }
-  .card-markdown .task-list-item input {
-    @apply mr-1.5 align-middle;
+  /* チェック欄は自分で描く。形は段ごとに 四角 → 丸 → 四角 → 丸 と入れ替える。
+     段ごとの形（li li input）が勝つように、基本の規則は :where で弱くしておく */
+  .card-markdown :where(.task-list-item) input {
+    @apply mr-1 -ml-[18px] inline-block size-3.5 cursor-pointer appearance-none rounded-[3px] border-[1.5px] border-muted-foreground bg-background bg-center bg-no-repeat align-middle;
+  }
+  .card-markdown :where(.task-list-item) input:checked {
+    @apply border-primary bg-primary;
+    background-image: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='white' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3e%3cpath d='M3.5 8.5l3 3 6-7'/%3e%3c/svg%3e");
+    background-size: 100%;
+  }
+  .card-markdown li li input {
+    @apply rounded-full;
+  }
+  .card-markdown li li li input {
+    @apply rounded-[3px];
+  }
+  .card-markdown li li li li input {
+    @apply rounded-full;
   }
   .card-markdown li > :is(ul, ol) {
     @apply mt-1;

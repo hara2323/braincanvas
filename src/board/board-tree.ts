@@ -130,9 +130,12 @@ function rangesShareSpan(nodes: readonly Geometry[], axis: Axis): boolean {
 
 /** 並びの順に並べる。横 1 行は左から右、それ以外は上から下（同じ高さなら左から右） */
 export function inFlowOrder<T extends Geometry>(items: readonly T[], flow: Flow): T[] {
-  return flow === 'row'
-    ? [...items].sort((a, b) => a.x - b.x || a.y - b.y)
-    : [...items].sort((a, b) => a.y - b.y || a.x - b.x)
+  return flow === 'row' ? [...items].sort((a, b) => a.x - b.x || a.y - b.y) : byReadingOrder(items)
+}
+
+/** 上から下、同じ高さなら左から右の順に並べる */
+export function byReadingOrder<T extends Geometry>(items: readonly T[]): T[] {
+  return [...items].sort((a, b) => a.y - b.y || a.x - b.x)
 }
 
 export type FindFrameResult = { ok: true; frame: Frame } | { ok: false; error: string }

@@ -3,8 +3,9 @@
 // 収まらなければ枠を切らずに分ける：縮めた全体図、一番外側の枠ごと（収まらない枠はその中の枠で分ける）、枠の外のカード。
 // 中に枠がなく 1 枚に収まらない範囲は、マス目に分ける（カードを切ることがある）
 
-import { boxContains, type Geometry } from './board-edit'
+import type { Geometry } from './board-edit'
 import type { Board, BoardNode, Frame } from './board-model'
+import { byReadingOrder, findFrame, isInside, stackOrder } from './board-tree'
 
 /** 撮る倍率。カードの見出しと補足の文を Claude が読める大きさ（2026-12-11 に本物の盤面で確かめた） */
 export const SHOT_SCALE = 0.5
@@ -106,20 +107,6 @@ function boundsWithMargin(nodes: readonly BoardNode[]): Geometry {
     width: Math.ceil(right) - Math.floor(left),
     height: Math.ceil(bottom) - Math.floor(top)
   }
-}
-
-/** 枠 outer の中に node がすっかり入っているか。同じ大きさで重なる枠は、並びの前の方（下に出る方）を外とみなす */
-function isInside(outer: Frame, node: BoardNode, order: ReadonlyMap<string, number>): boolean {
-  if (outer.id === node.id || !boxContains(outer, node)) return false
-  if (node.type === 'group' && boxContains(node, outer)) {
-    return (order.get(outer.id) ?? 0) < (order.get(node.id) ?? 0)
-  }
-  return true
-}
-
-/** 上から下、同じ高さなら左から右の順に並べる */
-function byReadingOrder<T extends Geometry>(items: readonly T[]): T[] {
-  return [...items].sort((a, b) => a.y - b.y || a.x - b.x)
 }
 
 // マス目の列と行の数の上限（これを超える大きさの盤面は考えない）
@@ -243,22 +230,13 @@ export function describeRegion(region: ShotRegion): string {
 export function planShots(board: Board, options: { frame?: string } = {}): ShotPlanResult {
   const placed = board.nodes.filter((node) => node.missing === undefined)
   const unplaced = board.nodes.length - placed.length
-  const order = new Map(board.nodes.map((node, index) => [node.id, index]))
+  const order = stackOrder(board)
 
   if (options.frame !== undefined) {
     const name = options.frame
-    const matches = board.nodes.filter(
-      (node): node is Frame => node.type === 'group' && (node.id === name || node.label === name)
-    )
-    if (matches.length === 0) return { ok: false, error: `枠「${name}」が見つかりません` }
-    if (matches.length > 1) {
-      const choices = matches.map((frame) => frame.id).join('、')
-      return {
-        ok: false,
-        error: `「${name}」という名前の枠が ${matches.length} つあります。id で選んでください：${choices}`
-      }
-    }
-    const frame = matches[0]
+    const found = findFrame(board, name)
+    if (!found.ok) return found
+    const frame = found.frame
     if (frame.missing !== undefined) {
       return { ok: false, error: `枠「${name}」はまだ置かれていません（アプリで開くと置かれます）` }
     }

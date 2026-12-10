@@ -39,6 +39,7 @@ import { useBoardSaving } from './use-board-saving'
 import { useBoardSelection } from './use-board-selection'
 import { useFrameDrag } from './use-frame-drag'
 import { useNodeOrderMenu } from './use-node-order-menu'
+import { useExternalChanges } from './use-external-changes'
 import { useUndoRedo } from './use-undo-redo'
 import { MAX_ZOOM, MIN_ZOOM, useWheelZoom } from './use-wheel-zoom'
 import {
@@ -89,6 +90,15 @@ function withColor(node: BoardFlowNode, color: CanvasColor | undefined): BoardFl
   return node.type === 'card'
     ? { ...node, data: { ...node.data, color } }
     : { ...node, data: { ...node.data, color } }
+}
+
+/** キャンバスの左上に出す知らせ */
+function Notice({ children }: { children: React.ReactNode }): React.JSX.Element {
+  return (
+    <p className="rounded-md bg-background px-2 py-1 text-xs text-destructive shadow-sm">
+      {children}
+    </p>
+  )
 }
 
 interface LoadedBoard {
@@ -188,9 +198,43 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
 
   // ファイルへの保存と、⌘Z で取り消すための記録
   const { saveFailed, markSaveFailed, save, saveStep, history } = useBoardSaving(path)
-  const saveGeometry = useCallback(
-    (id: string, geometry: ResizeParams) => saveStep([{ type: 'set-geometry', id, ...geometry }]),
-    [saveStep]
+  // 盤面の中身を画面に出し直す。選んでいたもので残っているものは選んだままにする
+  const showBoard = (board: Board): void => {
+    setNodes((current) => {
+      const selected = new Set(current.filter((node) => node.selected).map((node) => node.id))
+      return toFlowNodes(board).map((node) =>
+        selected.has(node.id) ? { ...node, selected: true } : node
+      )
+    })
+    setLines(board.edges)
+    keepLinesSelected(new Set(board.edges.map((line) => line.id)))
+  }
+  // 盤面をファイルから読み直して出し直す（取り消し・やり直しの後）
+  const reload = async (): Promise<void> => {
+    if (path === null) return
+    showBoard(parseBoard(await window.braincanvas.readBoard(path)))
+  }
+
+  // ⌘Z で取り消し、⇧⌘Z でやり直す。戻したらファイルを読み直して出し直す
+  useUndoRedo({ history, save, reload, onFail: markSaveFailed })
+
+  // 外から（Claude などが）書き換えたら、すぐ画面に出す。ドラッグや大きさの変更の途中なら、終えてから出す
+  const { unreadable, startInteraction, endInteraction } = useExternalChanges(
+    path,
+    showBoard,
+    reload
+  )
+
+  // ノードの大きさを変え終えたら、位置と大きさを保存する
+  const geometryEditing = useMemo(
+    () => ({
+      start: startInteraction,
+      save: (id: string, geometry: ResizeParams) => {
+        saveStep([{ type: 'set-geometry', id, ...geometry }])
+        endInteraction()
+      }
+    }),
+    [saveStep, startInteraction, endInteraction]
   )
 
   // 足したノードと線を画面に出して、足したものだけを選び、自分の操作として保存する。
@@ -323,6 +367,18 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
   // 枠を動かすときは、中にすっかり入っているノードも一緒に動かす。
   // ドラッグを離したら、動かしたノード（複数のときは全部。枠の中のノードも）の位置を保存する
   const frameDrag = useFrameDrag(nodes, setNodes, (moved) => saveStep(moved.map(toGeometryEdit)))
+  // ドラッグ（ノードでも、選んだもの全体の四角でも）。外からの変更は、離して保存を頼んだ後に出す
+  const drag = {
+    start: (dragged: BoardFlowNode[]) => {
+      startInteraction()
+      frameDrag.start(dragged)
+    },
+    move: frameDrag.move,
+    finish: (dragged: BoardFlowNode[]) => {
+      frameDrag.finish(dragged)
+      endInteraction()
+    }
+  }
 
   // 線を足す。足した線を選び、下のバーで矢印をすぐ変えられるようにする
   const addLine = (fromNode: string, toNode: string): void => {
@@ -409,26 +465,6 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
     addElements
   })
 
-  // 盤面の中身を画面に出し直す。選んでいたもので残っているものは選んだままにする
-  const showBoard = (board: Board): void => {
-    setNodes((current) => {
-      const selected = new Set(current.filter((node) => node.selected).map((node) => node.id))
-      return toFlowNodes(board).map((node) =>
-        selected.has(node.id) ? { ...node, selected: true } : node
-      )
-    })
-    setLines(board.edges)
-    keepLinesSelected(new Set(board.edges.map((line) => line.id)))
-  }
-  // 盤面をファイルから読み直して出し直す（取り消し・やり直しの後）
-  const reload = async (): Promise<void> => {
-    if (path === null) return
-    showBoard(parseBoard(await window.braincanvas.readBoard(path)))
-  }
-
-  // ⌘Z で取り消し、⇧⌘Z でやり直す。戻したらファイルを読み直して出し直す
-  useUndoRedo({ history, save, reload, onFail: markSaveFailed })
-
   // ノードや線が消えたら、ファイルからも消す。枠を消しても中のノードは残す。
   // 消したノードにつながる線は、ノードと一緒に消える
   const onDelete = ({
@@ -452,7 +488,7 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
   }
 
   return (
-    <SaveGeometryContext value={saveGeometry}>
+    <SaveGeometryContext value={geometryEditing}>
       <CardEditingContext value={cardEditing}>
         <LineEditingContext value={lineEditing}>
           <FrameEditingContext value={frameEditing}>
@@ -468,13 +504,13 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
                   onNodesChange={onNodesChange}
                   onEdgesChange={onEdgesChange}
                   // 枠を動かすときは、中にすっかり入っているノードも一緒に動かす
-                  onNodeDragStart={(_event, _node, dragged) => frameDrag.start(dragged)}
-                  onNodeDrag={(_event, _node, dragged) => frameDrag.move(dragged)}
-                  onNodeDragStop={(_event, _node, dragged) => frameDrag.finish(dragged)}
+                  onNodeDragStart={(_event, _node, dragged) => drag.start(dragged)}
+                  onNodeDrag={(_event, _node, dragged) => drag.move(dragged)}
+                  onNodeDragStop={(_event, _node, dragged) => drag.finish(dragged)}
                   // 四角で選んだあとは、選んだもの全体を囲む四角をつまんで動かす。ノードを動かすときと同じに扱う
-                  onSelectionDragStart={(_event, dragged) => frameDrag.start(dragged)}
-                  onSelectionDrag={(_event, dragged) => frameDrag.move(dragged)}
-                  onSelectionDragStop={(_event, dragged) => frameDrag.finish(dragged)}
+                  onSelectionDragStart={(_event, dragged) => drag.start(dragged)}
+                  onSelectionDrag={(_event, dragged) => drag.move(dragged)}
+                  onSelectionDragStop={(_event, dragged) => drag.finish(dragged)}
                   // 四角で選び終えたら、両端とも選んだノードにある線を選ぶ
                   onSelectionStart={onSelectionStart}
                   onSelectionEnd={onSelectionEnd}
@@ -579,10 +615,11 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
           </FrameEditingContext>
         </LineEditingContext>
       </CardEditingContext>
-      {saveFailed && (
-        <p className="absolute top-3 left-3 rounded-md bg-background px-2 py-1 text-xs text-destructive shadow-sm">
-          保存できませんでした
-        </p>
+      {(saveFailed || unreadable) && (
+        <div className="absolute top-3 left-3 flex flex-col items-start gap-1">
+          {saveFailed && <Notice>保存できませんでした</Notice>}
+          {unreadable && <Notice>外からの変更を読めませんでした</Notice>}
+        </div>
       )}
     </SaveGeometryContext>
   )

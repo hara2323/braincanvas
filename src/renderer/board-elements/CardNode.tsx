@@ -88,7 +88,7 @@ function CardEditor({ text, onFinish }: CardEditorProps): React.JSX.Element {
 // キャンバスの上のカード。中身の Markdown を整えて出す。色があれば縁をその色にし、面を薄く塗る。
 // 選んでいる間は、縁をつまんで大きさを変えられる。書いている間は、Markdown を書く欄に替わる
 function CardNode({ id, data, selected }: NodeProps<CardFlowNode>): React.JSX.Element {
-  const saveGeometry = useContext(SaveGeometryContext)
+  const geometry = useContext(SaveGeometryContext)
   const editing = useContext(CardEditingContext)
   const color = toCssColor(data.color)
   const colorStyle =
@@ -99,7 +99,8 @@ function CardNode({ id, data, selected }: NodeProps<CardFlowNode>): React.JSX.El
         isVisible={selected}
         minWidth={120}
         minHeight={60}
-        onResizeEnd={(_event, geometry) => saveGeometry(id, geometry)}
+        onResizeStart={geometry.start}
+        onResizeEnd={(_event, params) => geometry.save(id, params)}
       />
       <div
         className="card-markdown h-full w-full overflow-hidden rounded-lg border bg-background p-3 text-sm shadow-sm"

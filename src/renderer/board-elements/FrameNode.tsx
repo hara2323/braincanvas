@@ -52,7 +52,7 @@ function NameEditor({ label, onFinish }: NameEditorProps): React.JSX.Element {
 // キャンバスの上の枠。名前は枠の左上の外に出す。名前のない枠は、選んでいる間だけ「名前なし」を薄く出す。
 // 名前の上をダブルクリックすると名前を書く。選んでいる間は、縁をつまんで大きさを変えられる
 function FrameNode({ id, data, selected }: NodeProps<FrameFlowNode>): React.JSX.Element {
-  const saveGeometry = useContext(SaveGeometryContext)
+  const geometry = useContext(SaveGeometryContext)
   const editing = useContext(FrameEditingContext)
   const color = toCssColor(data.color) ?? DEFAULT_COLOR
   const label = data.label ?? ''
@@ -63,7 +63,8 @@ function FrameNode({ id, data, selected }: NodeProps<FrameFlowNode>): React.JSX.
         isVisible={selected}
         minWidth={160}
         minHeight={100}
-        onResizeEnd={(_event, geometry) => saveGeometry(id, geometry)}
+        onResizeStart={geometry.start}
+        onResizeEnd={(_event, params) => geometry.save(id, params)}
       />
       <div
         className={`${FRAME_BODY_CLASS} relative h-full w-full rounded-xl border-2`}

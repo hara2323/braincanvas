@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
-import type { BoardEdit } from '../board/board-edit'
+import type { BoardEdit, EditResult } from '../board/board-edit'
 import type { ChosenFolder, CreatedBoard, OpenedFolder } from '../board/board-entry'
 
 // 画面から使える API。必要なものだけを window.braincanvas に出す
@@ -8,8 +8,9 @@ const api = {
   openFolder: (): Promise<OpenedFolder | null> => ipcRenderer.invoke('open-folder'),
   /** 一覧にある盤面ファイルの中身を返す */
   readBoard: (path: string): Promise<string> => ipcRenderer.invoke('read-board', path),
-  /** 一覧にある盤面ファイルに、画面での編集を書き込み、それを元に戻す編集（取り消し用）を返す */
-  editBoard: (path: string, edits: BoardEdit[]): Promise<BoardEdit[]> =>
+  /** 一覧にある盤面ファイルに、画面での編集を書き込み、それを元に戻す編集（取り消し用）と、
+   * 取り消し用の編集を外から変わった所に当てなかったかを返す */
+  editBoard: (path: string, edits: BoardEdit[]): Promise<EditResult> =>
     ipcRenderer.invoke('edit-board', path, edits),
   /** 一覧にある盤面ファイルを見張る。外から変わったら onChange に中身（読めなければ null）を渡す。
    * 返す関数を呼ぶと見張りをやめる */

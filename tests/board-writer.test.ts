@@ -45,7 +45,12 @@ describe('writeBoardEdits', () => {
   it('何も変わらない編集では書かず、戻す編集もない', async () => {
     const before = await stat(path)
     const same: BoardEdit = { type: 'set-geometry', id: 'a', x: 0, y: 0, width: 100, height: 50 }
-    expect(await writeBoardEdits(path, [same])).toEqual({ source: SOURCE, text: SOURCE, undo: [] })
+    expect(await writeBoardEdits(path, [same])).toEqual({
+      source: SOURCE,
+      text: SOURCE,
+      undo: [],
+      skipped: false
+    })
     expect((await stat(path)).mtimeMs).toBe(before.mtimeMs)
     expect(await readFile(path, 'utf8')).toBe(SOURCE)
   })

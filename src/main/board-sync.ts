@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { watch, type FSWatcher } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { basename, dirname } from 'node:path'
-import type { BoardEdit } from '../board/board-edit'
+import type { BoardEdit, EditResult } from '../board/board-edit'
 import { writeBoardEdits } from './board-writer'
 
 /** 画面に送る盤面の中身。ファイルを読めなければ（消された・読み出せない）null */
@@ -42,22 +42,22 @@ export class BoardSync {
     })
   }
 
-  /** 画面での編集を書き込み、それを元に戻す編集（取り消し用）を返す。
+  /** 画面での編集を書き込み、それを元に戻す編集（取り消し用）と、外から変わっていて当てなかった所があったかを返す。
    * 書く前に読んだ中身に外からの変更が混ざっていたとき、または編集を頼まれてから書き終えるまでに
    * 画面へ別の中身を渡したとき（画面がこの編集を落としている）は、書いた結果を画面に送る。
    * こうして、自分の保存と外の書き込みが前後しても、最後は画面とファイルが同じになる */
-  edit(path: string, edits: BoardEdit[]): Promise<BoardEdit[]> {
+  edit(path: string, edits: BoardEdit[]): Promise<EditResult> {
     const state = this.stateOf(path)
     const askedAt = state.shownCount
     return this.inOrder(async () => {
-      const { source, text, undo } = await writeBoardEdits(path, edits)
+      const { source, text, undo, skipped } = await writeBoardEdits(path, edits)
       const merged = state.shownHash !== hashOf(source)
       state.shownHash = hashOf(text)
       if ((merged || state.shownCount > askedAt) && state.listener !== undefined) {
         state.shownCount += 1
         state.listener(text)
       }
-      return undo
+      return { undo, skipped }
     })
   }
 

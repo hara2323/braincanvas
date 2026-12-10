@@ -75,16 +75,20 @@ export interface SetTextEdit {
   text: string
 }
 
-/** ノードを消す。そのノードにつながる線も一緒に消す */
+/** ノードを消す。そのノードにつながる線も一緒に消す。
+ * expect は、取り消しで足したものを消すときの、足した直後の形。今の形がこれと違うか、線がつながっていれば
+ * （自分の操作の後に外から変わったので）消さない。外で消されていれば何もしない */
 export interface RemoveNodeEdit {
   type: 'remove-node'
   id: string
+  expect?: JsonObject
 }
 
-/** 線を消す */
+/** 線を消す。expect は RemoveNodeEdit と同じ（今の形が違えば消さない） */
 export interface RemoveLineEdit {
   type: 'remove-line'
   id: string
+  expect?: JsonObject
 }
 
 /** 線を足す。端の形は JSON Canvas の既定（始まりはなし、終わりは矢印）にする。
@@ -111,7 +115,8 @@ export interface SetLineLabelEdit {
   label: string
 }
 
-/** 消したノードを、ファイルの元の位置（index）に元のまま戻す（取り消し用）。同じ id のノードがあれば戻さない */
+/** 消したノードを、ファイルの元の位置（index）に元のまま戻す（取り消し用）。
+ * 同じ id のノードがあれば（外で足されたので）戻さない */
 export interface RestoreNodeEdit {
   type: 'restore-node'
   node: JsonObject
@@ -119,28 +124,37 @@ export interface RestoreNodeEdit {
 }
 
 /** 消した線を、ファイルの元の位置（index）に元のまま戻す（取り消し用）。
- * 同じ id の線があるときや、両端のノードがないときは戻さない */
+ * 同じ id の線があるときや、両端のノードがないとき（外で足された・消された）は戻さない */
 export interface RestoreLineEdit {
   type: 'restore-line'
   line: JsonObject
   index: number
 }
 
+/** 項目の値。set はある項目とその値、unset はない項目 */
+export interface FieldValues {
+  set: JsonObject
+  unset: string[]
+}
+
 /** ノードか線の項目を前の値に戻す（取り消し用）。set の項目は書き、unset の項目は消す。
- * そのあと項目の並びを order の順にする（ファイルの中身を文字どおり元に戻すため） */
-export interface RestoreFieldsEdit {
+ * そのあと項目の並びを order の順にする（ファイルの中身を文字どおり元に戻すため）。
+ * expect は自分の操作の直後の値。今の値がこれと違う項目は、外から変わったので戻さない */
+export interface RestoreFieldsEdit extends FieldValues {
   type: 'restore-fields'
   target: 'node' | 'line'
   id: string
-  set: JsonObject
-  unset: string[]
   order: string[]
+  expect: FieldValues
 }
 
-/** 重なりの順を前の並びに戻す（取り消し用）。ids にあるノードだけを、今いる位置の中で ids の順に並べ替える */
+/** 重なりの順を前の並びに戻す（取り消し用）。ids にあるノードだけを、今いる位置の中で ids の順に並べ替える。
+ * expect は自分の操作の直後の並び。今の並びがこれと違えば（外から並べ替えられたので）戻さない。
+ * 比べるのは両方にあるノードだけ（外で足されたもの・消されたものは比べない） */
 export interface RestoreOrderEdit {
   type: 'restore-order'
   ids: string[]
+  expect: string[]
 }
 
 export type BoardEdit =
@@ -162,6 +176,14 @@ export type BoardEdit =
   | RestoreFieldsEdit
   | RestoreOrderEdit
 
+/** 編集を当てた結果 */
+export interface EditResult {
+  /** 当てた編集を元に戻す編集（取り消し用） */
+  undo: BoardEdit[]
+  /** 取り消し用の編集のうち、自分の操作の後に外から変わっていたため当てなかった所があったか */
+  skipped: boolean
+}
+
 // 取り消しで前の値に戻せる項目
 const RESTORABLE_KEYS: readonly string[] = [
   'x',
@@ -175,6 +197,18 @@ const RESTORABLE_KEYS: readonly string[] = [
   'toEnd'
 ]
 const GEOMETRY_KEYS = ['x', 'y', 'width', 'height']
+// 取り消しで一緒に扱う項目（位置、大きさ、線の両端の形）。どれかが変われば全部を戻す編集に入れ、
+// どれかが外から変わっていれば全部を戻さない（誰も選んでいない組み合わせを作らないため）
+const FIELD_GROUPS: readonly (readonly string[])[] = [
+  ['x', 'y'],
+  ['width', 'height'],
+  ['fromEnd', 'toEnd']
+]
+
+/** key と一緒に扱う項目（key を含む） */
+function fieldGroup(key: string): readonly string[] {
+  return FIELD_GROUPS.find((group) => group.includes(key)) ?? [key]
+}
 
 export type StackMove = 'front' | 'forward' | 'backward' | 'back'
 
@@ -284,23 +318,28 @@ export function applyBoardEdits(source: string, edits: BoardEdit[]): string {
 
 /** 盤面ファイルの文字列に編集を当てた文字列と、当てた編集を元に戻す編集（取り消し用）を返す。
  * 戻す編集は、編集が変えた所だけを前の値に戻す。見つからないものへの編集は捨て、戻す編集も作らない。
+ * 取り消し用の編集は、自分の操作の後に外から変わった所には当てない（skipped で知らせる）。
  * JSON として読めなければ例外を投げる */
 export function applyBoardEditsWithUndo(
   source: string,
   edits: BoardEdit[]
-): { text: string; undo: BoardEdit[] } {
+): EditResult & { text: string } {
   const json: unknown = JSON.parse(source)
   if (!isObject(json)) throw new Error('盤面ファイルの中身がオブジェクトではない')
+  let skipped = false
+  const skip = (): void => {
+    skipped = true
+  }
   // 後の編集から順に戻す
   const undo = edits
-    .map((edit) => applyEdit(json, edit))
+    .map((edit) => applyEdit(json, edit, skip))
     .reverse()
     .flat()
-  return { text: stringifyLike(source, json), undo }
+  return { text: stringifyLike(source, json), undo, skipped }
 }
 
-/** 編集を 1 つ当て、それを元に戻す編集を返す */
-function applyEdit(json: JsonObject, edit: BoardEdit): BoardEdit[] {
+/** 編集を 1 つ当て、それを元に戻す編集を返す。取り消し用の編集を外から変わった所に当てなかったら skip を呼ぶ */
+function applyEdit(json: JsonObject, edit: BoardEdit, skip: () => void): BoardEdit[] {
   const list = (key: 'nodes' | 'edges'): unknown[] | undefined =>
     Array.isArray(json[key]) ? (json[key] as unknown[]) : undefined
   const ensureList = (key: 'nodes' | 'edges'): unknown[] => {
@@ -334,15 +373,15 @@ function applyEdit(json: JsonObject, edit: BoardEdit): BoardEdit[] {
       // 見つからないノード（外で消されたものなど）への編集は捨てる
       const node = findNode(edit.id)
       if (node === undefined) return []
-      const before = restoreFields('node', node, GEOMETRY_KEYS)
-      Object.assign(node, roundGeometry(edit))
-      return [before]
+      return changeFields('node', node, GEOMETRY_KEYS, () =>
+        Object.assign(node, roundGeometry(edit))
+      )
     }
     case 'add-card': {
       if (findNode(edit.id) !== undefined) throw new Error('同じ id のノードがもうある')
       const card = { id: edit.id, type: 'text', text: edit.text, ...roundGeometry(edit) }
       json.nodes = insertInStack(ensureList('nodes'), [card], isGroupNode)
-      return [{ type: 'remove-node', id: edit.id }]
+      return [{ type: 'remove-node', id: edit.id, expect: structuredClone(card) }]
     }
     case 'add-frame': {
       if (findNode(edit.id) !== undefined) throw new Error('同じ id のノードがもうある')
@@ -353,29 +392,29 @@ function applyEdit(json: JsonObject, edit: BoardEdit): BoardEdit[] {
         ...roundGeometry(edit)
       }
       json.nodes = insertInStack(ensureList('nodes'), [frame], isGroupNode)
-      return [{ type: 'remove-node', id: edit.id }]
+      return [{ type: 'remove-node', id: edit.id, expect: structuredClone(frame) }]
     }
     case 'set-frame-label': {
       // 枠以外や、見つからないノードへの編集は捨てる
       const node = findNode(edit.id)
       if (node?.type !== 'group') return []
-      const before = restoreFields('node', node, ['label'])
-      setOrDelete(node, 'label', edit.label.trim() === '' ? undefined : edit.label)
-      return [before]
+      return changeFields('node', node, ['label'], () =>
+        setOrDelete(node, 'label', edit.label.trim() === '' ? undefined : edit.label)
+      )
     }
     case 'set-node-color': {
       const node = findNode(edit.id)
       if (node === undefined) return []
-      const before = restoreFields('node', node, ['color'])
-      setOrDelete(node, 'color', edit.color ?? undefined)
-      return [before]
+      return changeFields('node', node, ['color'], () =>
+        setOrDelete(node, 'color', edit.color ?? undefined)
+      )
     }
     case 'set-line-color': {
       const line = findLine(edit.id)
       if (line === undefined) return []
-      const before = restoreFields('line', line, ['color'])
-      setOrDelete(line, 'color', edit.color ?? undefined)
-      return [before]
+      return changeFields('line', line, ['color'], () =>
+        setOrDelete(line, 'color', edit.color ?? undefined)
+      )
     }
     case 'move-nodes': {
       const nodes = list('nodes')
@@ -396,17 +435,30 @@ function applyEdit(json: JsonObject, edit: BoardEdit): BoardEdit[] {
           return boxA !== undefined && boxB !== undefined && boxesOverlap(boxA, boxB)
         }
       )
-      return [{ type: 'restore-order', ids: before }]
+      return [{ type: 'restore-order', ids: before, expect: nodeOrder() }]
     }
     case 'set-text': {
       // カード以外や、見つからないノードへの編集は捨てる
       const node = findNode(edit.id)
       if (node?.type !== 'text') return []
-      const before = restoreFields('node', node, ['text'])
-      node.text = edit.text
-      return [before]
+      return changeFields('node', node, ['text'], () => {
+        node.text = edit.text
+      })
     }
     case 'remove-node': {
+      if (edit.expect !== undefined) {
+        // 取り消しで足したものを消す。外で消されていればそれでよい。
+        // 足した後に外から変わったか、外から線がつながったものは消さない
+        const node = findNode(edit.id)
+        if (node === undefined) return []
+        const attached = list('edges')?.some(
+          (line) => isObject(line) && (line.fromNode === edit.id || line.toNode === edit.id)
+        )
+        if (!sameJson(node, edit.expect) || attached === true) {
+          skip()
+          return []
+        }
+      }
       // ノードと、それにつながる線を消す。戻すときはノードを先に戻す
       const nodes = removeWhere('nodes', (node) => node.id === edit.id)
       const lines = removeWhere(
@@ -420,14 +472,20 @@ function applyEdit(json: JsonObject, edit: BoardEdit): BoardEdit[] {
     }
     case 'add-line': {
       if (findLine(edit.id) !== undefined) throw new Error('同じ id の線がもうある')
-      ensureList('edges').push({
-        id: edit.id,
-        fromNode: edit.fromNode,
-        toNode: edit.toNode
-      })
-      return [{ type: 'remove-line', id: edit.id }]
+      const line = { id: edit.id, fromNode: edit.fromNode, toNode: edit.toNode }
+      ensureList('edges').push(line)
+      return [{ type: 'remove-line', id: edit.id, expect: structuredClone(line) }]
     }
     case 'remove-line': {
+      if (edit.expect !== undefined) {
+        // 取り消しで足した線を消す。外で消されていればそれでよい。足した後に外から変わったものは消さない
+        const line = findLine(edit.id)
+        if (line === undefined) return []
+        if (!sameJson(line, edit.expect)) {
+          skip()
+          return []
+        }
+      }
       return removeWhere('edges', (line) => line.id === edit.id).map(
         ({ item, index }): BoardEdit => ({ type: 'restore-line', line: item, index })
       )
@@ -436,46 +494,81 @@ function applyEdit(json: JsonObject, edit: BoardEdit): BoardEdit[] {
       // 見つからない線への編集は捨てる
       const line = findLine(edit.id)
       if (line === undefined) return []
-      const before = restoreFields('line', line, ['fromEnd', 'toEnd'])
-      setOrDelete(line, 'fromEnd', edit.fromEnd === DEFAULT_FROM_END ? undefined : edit.fromEnd)
-      setOrDelete(line, 'toEnd', edit.toEnd === DEFAULT_TO_END ? undefined : edit.toEnd)
-      return [before]
+      return changeFields('line', line, ['fromEnd', 'toEnd'], () => {
+        setOrDelete(line, 'fromEnd', edit.fromEnd === DEFAULT_FROM_END ? undefined : edit.fromEnd)
+        setOrDelete(line, 'toEnd', edit.toEnd === DEFAULT_TO_END ? undefined : edit.toEnd)
+      })
     }
     case 'set-line-label': {
       const line = findLine(edit.id)
       if (line === undefined) return []
-      const before = restoreFields('line', line, ['label'])
-      setOrDelete(line, 'label', edit.label.trim() === '' ? undefined : edit.label)
-      return [before]
+      return changeFields('line', line, ['label'], () =>
+        setOrDelete(line, 'label', edit.label.trim() === '' ? undefined : edit.label)
+      )
     }
     case 'restore-node': {
       const { id } = edit.node
-      if (typeof id !== 'string' || findNode(id) !== undefined) return []
+      if (typeof id !== 'string') return []
+      // 外で同じ id のノードが足されていたら戻さない
+      if (findNode(id) !== undefined) {
+        skip()
+        return []
+      }
       const nodes = ensureList('nodes')
       nodes.splice(Math.min(edit.index, nodes.length), 0, edit.node)
-      return [{ type: 'remove-node', id }]
+      return [{ type: 'remove-node', id, expect: structuredClone(edit.node) }]
     }
     case 'restore-line': {
       const { id, fromNode, toNode } = edit.line
-      if (typeof id !== 'string' || findLine(id) !== undefined) return []
-      if (findNode(fromNode) === undefined || findNode(toNode) === undefined) return []
+      if (typeof id !== 'string') return []
+      // 外で同じ id の線が足されたか、端のノードが消されていたら戻さない
+      const blocked =
+        findLine(id) !== undefined ||
+        findNode(fromNode) === undefined ||
+        findNode(toNode) === undefined
+      if (blocked) {
+        skip()
+        return []
+      }
       const lines = ensureList('edges')
       lines.splice(Math.min(edit.index, lines.length), 0, edit.line)
-      return [{ type: 'remove-line', id }]
+      return [{ type: 'remove-line', id, expect: structuredClone(edit.line) }]
     }
     case 'restore-fields': {
       const target = edit.target === 'node' ? findNode(edit.id) : findLine(edit.id)
-      if (target === undefined) return []
-      const before = restoreFields(edit.target, target, [...Object.keys(edit.set), ...edit.unset])
-      Object.assign(target, edit.set)
-      for (const key of edit.unset) delete target[key]
-      orderKeys(target, edit.order)
-      return [before]
+      // 外で消されていたら戻せない
+      if (target === undefined) {
+        skip()
+        return []
+      }
+      // 自分の操作の直後から、外で変わった項目は戻さない（一緒に扱う項目はまとめて）
+      const keys = [...Object.keys(edit.set), ...edit.unset]
+      const changedOutside = keys.filter((key) => !hasValue(target, key, edit.expect))
+      const unchanged = keys.filter(
+        (key) => !fieldGroup(key).some((member) => changedOutside.includes(member))
+      )
+      if (unchanged.length < keys.length) skip()
+      return changeFields(edit.target, target, unchanged, () => {
+        for (const key of unchanged) {
+          if (Object.hasOwn(edit.set, key)) target[key] = edit.set[key]
+          else delete target[key]
+        }
+        orderKeys(target, edit.order)
+      })
     }
     case 'restore-order': {
       const nodes = list('nodes')
       if (nodes === undefined) return []
       const before = nodeOrder()
+      // 自分の操作の直後から、外で並べ替えられていたら戻さない（外で足されたもの・消されたものは比べない）
+      const present = new Set(before)
+      const expected = new Set(edit.expect)
+      const now = before.filter((id) => expected.has(id))
+      const then = edit.expect.filter((id) => present.has(id))
+      if (!sameJson(now, then)) {
+        skip()
+        return []
+      }
       const rank = new Map(edit.ids.map((id, index) => [id, index]))
       const rankOf = (node: unknown): number | undefined =>
         isObject(node) && typeof node.id === 'string' ? rank.get(node.id) : undefined
@@ -485,31 +578,75 @@ function applyEdit(json: JsonObject, edit: BoardEdit): BoardEdit[] {
       slots.forEach((slot, index) => {
         nodes[slot] = sorted[index]
       })
-      return [{ type: 'restore-order', ids: before }]
+      return [{ type: 'restore-order', ids: before, expect: nodeOrder() }]
     }
   }
 }
 
-/** target の keys の今の値を、あとでその値に戻す編集にする。今ない項目は消す側に入れる */
-function restoreFields(
+/** item の keys を change で変え、それを元に戻す編集を返す。値の変わった項目（と一緒に扱う項目）だけを戻す
+ * （変わらなければ戻すものはない）。戻すときに比べるため、変えた後の値も持たせる */
+function changeFields(
   target: 'node' | 'line',
   item: JsonObject,
-  keys: readonly string[]
-): RestoreFieldsEdit {
+  keys: readonly string[],
+  change: () => void
+): RestoreFieldsEdit[] {
+  const order = Object.keys(item)
+  const before = fieldValues(item, keys)
+  change()
+  const changedKeys = keys.filter((key) => !hasValue(item, key, before))
+  const changed = keys.filter((key) =>
+    fieldGroup(key).some((member) => changedKeys.includes(member))
+  )
+  if (changed.length === 0) return []
+  return [
+    {
+      type: 'restore-fields',
+      target,
+      id: String(item.id),
+      // 前の値のうち、戻す項目だけ
+      ...fieldValues({ ...before.set }, changed),
+      order,
+      expect: fieldValues(item, changed)
+    }
+  ]
+}
+
+/** item の keys の今の値。ない項目は unset に入れる */
+function fieldValues(item: JsonObject, keys: readonly string[]): FieldValues {
   const set: JsonObject = {}
   const unset: string[] = []
   for (const key of keys) {
     if (Object.hasOwn(item, key)) set[key] = item[key]
     else unset.push(key)
   }
-  return {
-    type: 'restore-fields',
-    target,
-    id: String(item.id),
-    set,
-    unset,
-    order: Object.keys(item)
+  return { set, unset }
+}
+
+/** item の key が values と同じ値か。values の set にない項目なら、item にもないか */
+function hasValue(item: JsonObject, key: string, values: FieldValues): boolean {
+  return Object.hasOwn(values.set, key)
+    ? Object.hasOwn(item, key) && sameJson(item[key], values.set[key])
+    : !Object.hasOwn(item, key)
+}
+
+/** JSON の値として同じか。オブジェクトの項目の並びは比べない */
+function sameJson(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return (
+      Array.isArray(a) &&
+      Array.isArray(b) &&
+      a.length === b.length &&
+      a.every((item, index) => sameJson(item, b[index]))
+    )
   }
+  if (!isObject(a) || !isObject(b)) return false
+  const keys = Object.keys(a)
+  return (
+    keys.length === Object.keys(b).length &&
+    keys.every((key) => Object.hasOwn(b, key) && sameJson(a[key], b[key]))
+  )
 }
 
 /** item の項目を、order にある項目は order の順に、ほかの項目はその後ろに今の順で並べ直す */
@@ -544,8 +681,13 @@ export function toBoardEdits(value: unknown): BoardEdit[] {
     if (isObject(item) && item.type === 'restore-line' && hasId(item.line) && isIndex(item.index)) {
       return { type: 'restore-line', line: item.line, index: item.index }
     }
-    if (isObject(item) && item.type === 'restore-order' && isStringList(item.ids)) {
-      return { type: 'restore-order', ids: item.ids }
+    if (
+      isObject(item) &&
+      item.type === 'restore-order' &&
+      isStringList(item.ids) &&
+      isStringList(item.expect)
+    ) {
+      return { type: 'restore-order', ids: item.ids, expect: item.expect }
     }
     if (isObject(item) && typeof item.id === 'string') {
       const { id } = item
@@ -570,8 +712,13 @@ export function toBoardEdits(value: unknown): BoardEdit[] {
       if (item.type === 'set-text' && typeof item.text === 'string') {
         return { type: 'set-text', id, text: item.text }
       }
-      if (item.type === 'remove-node') return { type: 'remove-node', id }
-      if (item.type === 'remove-line') return { type: 'remove-line', id }
+      if (item.type === 'remove-node' || item.type === 'remove-line') {
+        if (item.expect === undefined) return { type: item.type, id }
+        // 取り消しで足したものを消すときの、足した直後の形
+        if (hasId(item.expect) && item.expect.id === id) {
+          return { type: item.type, id, expect: item.expect }
+        }
+      }
       if (
         item.type === 'add-line' &&
         typeof item.fromNode === 'string' &&
@@ -589,14 +736,12 @@ export function toBoardEdits(value: unknown): BoardEdit[] {
       if (
         item.type === 'restore-fields' &&
         (item.target === 'node' || item.target === 'line') &&
-        isObject(item.set) &&
-        Object.keys(item.set).every((key) => RESTORABLE_KEYS.includes(key)) &&
-        isStringList(item.unset) &&
-        item.unset.every((key) => RESTORABLE_KEYS.includes(key)) &&
+        isRestorableValues(item) &&
+        isRestorableValues(item.expect) &&
         isStringList(item.order)
       ) {
-        const { target, set, unset, order } = item
-        return { type: 'restore-fields', target, id, set, unset, order }
+        const { target, set, unset, order, expect } = item
+        return { type: 'restore-fields', target, id, set, unset, order, expect }
       }
     }
     throw new Error('知らない形の編集')
@@ -633,6 +778,17 @@ function roundGeometry({ x, y, width, height }: Geometry): Geometry {
 function setOrDelete(target: JsonObject, key: string, value: string | undefined): void {
   if (value === undefined) delete target[key]
   else target[key] = value
+}
+
+/** 取り消しで戻せる項目だけの値（FieldValues）か */
+function isRestorableValues(value: unknown): value is FieldValues {
+  return (
+    isObject(value) &&
+    isObject(value.set) &&
+    Object.keys(value.set).every((key) => RESTORABLE_KEYS.includes(key)) &&
+    isStringList(value.unset) &&
+    value.unset.every((key) => RESTORABLE_KEYS.includes(key))
+  )
 }
 
 function hasId(value: unknown): value is JsonObject {

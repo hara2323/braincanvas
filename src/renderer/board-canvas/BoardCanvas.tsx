@@ -96,10 +96,18 @@ function withColor(node: BoardFlowNode, color: CanvasColor | undefined): BoardFl
     : { ...node, data: { ...node.data, color } }
 }
 
-/** キャンバスの左上に出す知らせ */
-function Notice({ children }: { children: React.ReactNode }): React.JSX.Element {
+/** キャンバスの左上に出す知らせ。info は困りごとではない知らせ（赤くしない） */
+function Notice({
+  children,
+  info = false
+}: {
+  children: React.ReactNode
+  info?: boolean
+}): React.JSX.Element {
   return (
-    <p className="rounded-md bg-background px-2 py-1 text-xs text-destructive shadow-sm">
+    <p
+      className={`rounded-md bg-background px-2 py-1 text-xs shadow-sm ${info ? 'text-foreground' : 'text-destructive'}`}
+    >
       {children}
     </p>
   )
@@ -207,7 +215,7 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
     new Set([...nodes.map((node) => node.id), ...lines.map((line) => line.id)])
 
   // ファイルへの保存と、⌘Z で取り消すための記録
-  const { saveFailed, markSaveFailed, save, saveStep, history } = useBoardSaving(path)
+  const { saveFailed, markSaveFailed, save, saveEdits, saveStep, history } = useBoardSaving(path)
   // 盤面の中身を画面に出し直す。選んでいたもので残っているものは選んだままにする
   const showBoard = (board: Board): void => {
     setNodes((current) => {
@@ -225,8 +233,9 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
     showBoard(parseBoard(await window.braincanvas.readBoard(path)))
   }
 
-  // ⌘Z で取り消し、⇧⌘Z でやり直す。戻したらファイルを読み直して出し直す
-  useUndoRedo({ history, save, reload, onFail: markSaveFailed })
+  // ⌘Z で取り消し、⇧⌘Z でやり直す。戻したらファイルを読み直して出し直す。
+  // 自分の操作の後に外から変わった所は戻さず、しばらく知らせる
+  const { keptExternal } = useUndoRedo({ history, saveEdits, reload, onFail: markSaveFailed })
 
   // 外から来た盤面を出し、今の画面から足されたものと変わったものを光らせる。
   // ノードは React Flow が持つ今の値（直前に動かした位置も入る）を、盤面の形に戻して比べる
@@ -631,10 +640,11 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
           </FrameEditingContext>
         </LineEditingContext>
       </CardEditingContext>
-      {(saveFailed || unreadable) && (
+      {(saveFailed || unreadable || keptExternal) && (
         <div className="absolute top-3 left-3 flex flex-col items-start gap-1">
           {saveFailed && <Notice>保存できませんでした</Notice>}
           {unreadable && <Notice>外からの変更を読めませんでした</Notice>}
+          {keptExternal && <Notice info>外から変わった所は戻しませんでした</Notice>}
         </div>
       )}
     </SaveGeometryContext>

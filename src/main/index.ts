@@ -4,7 +4,7 @@ import { join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 import type { ChosenFolder, CreatedBoard, OpenedFolder } from '../board/board-entry'
-import { toBoardEdits, type BoardEdit } from '../board/board-edit'
+import { toBoardEdits, type EditResult } from '../board/board-edit'
 import { createBoardFile, toBoardFolder } from './board-creator'
 import { findBoards } from './board-search'
 import { BoardSync } from './board-sync'
@@ -151,7 +151,7 @@ app.whenReady().then(() => {
   // 一覧にある盤面ファイルに、画面での編集を書き込み、それを元に戻す編集（取り消し用）を返す
   ipcMain.handle(
     'edit-board',
-    async (_event, path: unknown, edits: unknown): Promise<BoardEdit[]> => {
+    async (_event, path: unknown, edits: unknown): Promise<EditResult> => {
       if (typeof path !== 'string' || !knownBoardPaths.has(path)) {
         throw new Error('一覧にない盤面には書けない')
       }

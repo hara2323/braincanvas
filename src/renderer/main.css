@@ -4,6 +4,8 @@
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
   --color-secondary: var(--secondary);
@@ -31,6 +33,8 @@
   --radius: 0.625rem;
   --background: oklch(1 0 0);
   --foreground: oklch(0.145 0 0);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.145 0 0);
   --primary: oklch(0.205 0 0);
   --primary-foreground: oklch(0.985 0 0);
   --secondary: oklch(0.97 0 0);
@@ -127,4 +131,13 @@
   .card-markdown .mermaid-diagram svg {
     @apply mx-auto h-auto max-w-full;
   }
+}
+
+/* 線をつなぐ口は、カードや枠にポインタを重ねている間だけ出す。少し大きくしてつまみやすくする。
+   React Flow の CSS は層の外にあるので、上書きするこの規則も層の外に置く */
+.react-flow__node .react-flow__handle {
+  @apply size-2.5 border-2 border-background bg-zinc-500 opacity-0 transition-opacity;
+}
+.react-flow__node:hover .react-flow__handle {
+  @apply opacity-100;
 }

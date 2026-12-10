@@ -3,6 +3,11 @@
 /** 色。プリセットの "1"〜"6"（赤・橙・黄・緑・水色・紫）か "#RRGGBB" */
 export type CanvasColor = string
 
+/** 盤面の色として書ける値（プリセットか "#RRGGBB"）か */
+export function isCanvasColor(value: unknown): value is CanvasColor {
+  return typeof value === 'string' && (/^[1-6]$/.test(value) || /^#[0-9a-fA-F]{6}$/.test(value))
+}
+
 /** カード（JSON Canvas の text ノード）。中身は Markdown */
 export interface Card {
   id: string

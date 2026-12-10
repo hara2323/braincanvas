@@ -1,12 +1,14 @@
-import { FolderOpen } from 'lucide-react'
+import { FolderOpen, Plus } from 'lucide-react'
 import { cn } from 'cn'
-import type { OpenedFolder } from '../../../board/board-entry'
-import { Button } from './ui/Button'
+import type { OpenedFolder } from '../../board/board-entry'
+import { Button } from '../ui/Button'
 
 interface BoardListProps {
   folder: OpenedFolder | null
   selectedPath: string | null
   onOpenFolder: () => void
+  /** 新しい盤面を作る画面を出す */
+  onNewBoard: () => void
   onSelect: (path: string) => void
 }
 
@@ -15,8 +17,24 @@ function BoardList({
   folder,
   selectedPath,
   onOpenFolder,
+  onNewBoard,
   onSelect
 }: BoardListProps): React.JSX.Element {
+  // 新しい盤面は、フォルダを開いているときだけ作れる
+  const newBoardButton = (
+    <div className="px-2 pb-1">
+      <Button
+        variant="ghost"
+        size="sm"
+        className="w-full justify-start text-muted-foreground"
+        disabled={folder === null}
+        onClick={onNewBoard}
+      >
+        <Plus />
+        新しい盤面
+      </Button>
+    </div>
+  )
   return (
     <aside className="flex w-64 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground select-none">
       <div className="flex items-center justify-between px-4 pt-4 pb-2">
@@ -27,14 +45,18 @@ function BoardList({
         </Button>
       </div>
       {folder === null ? (
-        <p className="px-4 py-2 text-xs text-muted-foreground">
-          フォルダを開くと、その中の盤面が並びます
-        </p>
+        <>
+          {newBoardButton}
+          <p className="px-4 py-2 text-xs text-muted-foreground">
+            フォルダを開くと、その中の盤面が並びます
+          </p>
+        </>
       ) : (
         <>
           <p className="truncate px-4 pb-2 text-xs text-muted-foreground" title={folder.root}>
             {folderName(folder.root)}
           </p>
+          {newBoardButton}
           {folder.boards.length === 0 ? (
             <p className="px-4 py-2 text-xs text-muted-foreground">
               このフォルダには盤面がありません

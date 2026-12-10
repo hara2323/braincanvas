@@ -17,3 +17,10 @@ export interface OpenedFolder {
   root: string
   boards: BoardEntry[]
 }
+
+/** 盤面を置くフォルダを選んだ結果。folder は開いたフォルダからの相対パス（直下なら空）。選べなければ理由 */
+export type ChosenFolder = { ok: true; folder: string } | { ok: false; error: string }
+
+/** 盤面を作った結果。作れたら読み直した一覧と作った盤面のパス、作れなければ理由 */
+export type CreatedBoard =
+  { ok: true; opened: OpenedFolder; path: string } | { ok: false; error: string }

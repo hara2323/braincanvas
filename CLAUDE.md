@@ -15,12 +15,12 @@ BrainCanvas: a desktop canvas app for organizing thoughts with cards, frames, li
 - Do not name files after dependencies (`mermaid.ts`, `electron.ts`).
 
 # Architecture
-- Layout follows electron-vite conventions: do not move `src/main/`, `src/preload/`, `src/renderer/index.html`, `src/renderer/src/`. Build output `out/` and packages `dist/` are git-ignored.
+- Entry points follow electron-vite defaults: do not move `src/main/index.ts`, `src/preload/index.ts`, `src/renderer/index.html`. Renderer code sits directly in `src/renderer/` (no `src/renderer/src/`). Build output `out/` and packages `dist/` are git-ignored.
 - `src/board/`: board rules (JSON Canvas read/write, card placement, version policy). Pure TypeScript: no imports from Electron, Node or React.
 - `main` and `renderer` may import `board`; `board` imports nothing from the app. `renderer` reaches files only through the preload API.
 - `tests/fixtures/`: sample boards with generic content.
 - `bin/braincanvas`: CLI launcher. `skills/braincanvas/SKILL.md`: Claude Code skill that teaches agents the board format.
-- Create folders only when needed. Split `src/main/` or `src/renderer/src/` into role folders once a group of related files appears.
+- Create folders only when needed. Split `src/main/` or `src/renderer/` into role folders once a group of related files appears. shadcn/ui parts copied into the app go in `src/renderer/ui/`.
 
 # Workflow
 - One GitHub issue, branch and PR per implementation phase.

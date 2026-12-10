@@ -1,0 +1,146 @@
+// 盤面と React Flow の間の変換
+import { MarkerType } from '@xyflow/react'
+import type { SetGeometryEdit } from '../../board/board-edit'
+import type { Board, BoardNode, Line, LineSide } from '../../board/board-model'
+import type { CardFlowNode } from '../board-elements/CardNode'
+import type { FrameFlowNode } from '../board-elements/FrameNode'
+import type { LineFlowEdge } from '../board-elements/LineEdge'
+import { toCssColor } from '../board-elements/canvas-color'
+
+export type BoardFlowNode = CardFlowNode | FrameFlowNode
+
+const LINE_COLOR = '#71717a' // 色のない線は灰色
+
+interface Box {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+// 枠は線とカードの下に出す
+export const FRAME_Z_INDEX = -1
+
+/** 盤面のカードと枠をノードにする。色は盤面の値のまま持ち、出すときに CSS の色にする */
+export function toFlowNodes(board: Board): BoardFlowNode[] {
+  return board.nodes.map((node): BoardFlowNode => {
+    const common = {
+      id: node.id,
+      position: { x: node.x, y: node.y },
+      width: node.width,
+      height: node.height
+    }
+    const { color } = node
+    if (node.type === 'group') {
+      return { ...common, type: 'frame', zIndex: FRAME_Z_INDEX, data: { label: node.label, color } }
+    }
+    return { ...common, type: 'card', data: { text: node.text, color } }
+  })
+}
+
+/** ノードを盤面のカードか枠に戻す（toFlowNodes の逆）。位置と大きさは今のもの */
+export function toBoardNode(node: BoardFlowNode): BoardNode {
+  const color = node.data.color === undefined ? {} : { color: node.data.color }
+  if (node.type === 'frame') {
+    const label = node.data.label === undefined ? {} : { label: node.data.label }
+    return { id: node.id, type: 'group', ...toBox(node), ...label, ...color }
+  }
+  return { id: node.id, type: 'text', text: node.data.text, ...toBox(node), ...color }
+}
+
+/** 動かすノード（moving）のうちの枠の中に、すっかり入っているノード。moving に入っているものは含めない。
+ * JSON Canvas の枠は中身を位置で決めるので、枠を動かすときはこれを一緒に動かす */
+export function nodesInside(moving: BoardFlowNode[], nodes: BoardFlowNode[]): BoardFlowNode[] {
+  const movingIds = new Set(moving.map((node) => node.id))
+  const frameBoxes = moving.filter((node) => node.type === 'frame').map(toBox)
+  return nodes.filter(
+    (node) => !movingIds.has(node.id) && frameBoxes.some((frame) => contains(frame, toBox(node)))
+  )
+}
+
+/** 盤面の線を React Flow の線にする。辺の指定がない線は、今のノードの位置から向き合う辺を選ぶ */
+export function toFlowEdges(
+  lines: Line[],
+  nodes: BoardFlowNode[],
+  selectedIds: ReadonlySet<string>
+): LineFlowEdge[] {
+  const boxes = new Map(nodes.map((node) => [node.id, toBox(node)]))
+  return lines.flatMap((line): LineFlowEdge[] => {
+    const from = boxes.get(line.fromNode)
+    const to = boxes.get(line.toNode)
+    if (from === undefined || to === undefined) return []
+    const [fromSide, toSide] = facingSides(from, to)
+    // 片方がもう片方（枠）の中にあるときは、枠の側の端を覚えておき、線を枠の外から刺す
+    const frameEnd = contains(from, to) ? 'source' : contains(to, from) ? 'target' : undefined
+    const color = toCssColor(line.color) ?? LINE_COLOR
+    const arrow = { type: MarkerType.ArrowClosed, color }
+    return [
+      {
+        id: line.id,
+        type: 'line',
+        selected: selectedIds.has(line.id),
+        source: line.fromNode,
+        sourceHandle: line.fromSide ?? fromSide,
+        target: line.toNode,
+        targetHandle: line.toSide ?? toSide,
+        markerStart: line.fromEnd === 'arrow' ? arrow : undefined,
+        markerEnd: line.toEnd === 'arrow' ? arrow : undefined,
+        label: line.label,
+        style: { stroke: color, strokeWidth: 1.5 },
+        data: frameEnd === undefined ? {} : { frameEnd }
+      }
+    ]
+  })
+}
+
+/** ノードの今の位置と大きさを、保存する編集にする */
+export function toGeometryEdit(node: BoardFlowNode): SetGeometryEdit {
+  return { type: 'set-geometry', id: node.id, ...toBox(node) }
+}
+
+function toBox(node: BoardFlowNode): Box {
+  return {
+    x: node.position.x,
+    y: node.position.y,
+    width: node.width ?? node.measured?.width ?? 0,
+    height: node.height ?? node.measured?.height ?? 0
+  }
+}
+
+/** 線をつなぐ辺を選ぶ。離れている 2 つは、中心の向きから向かい合う辺を選ぶ。
+ * 片方がもう片方の中にある（枠と中のカード）ときは、外側の縁にいちばん近い辺どうしを選ぶ */
+function facingSides(from: Box, to: Box): [LineSide, LineSide] {
+  if (contains(from, to)) {
+    const side = nearestSide(to, from)
+    return [side, side]
+  }
+  if (contains(to, from)) {
+    const side = nearestSide(from, to)
+    return [side, side]
+  }
+  const dx = to.x + to.width / 2 - (from.x + from.width / 2)
+  const dy = to.y + to.height / 2 - (from.y + from.height / 2)
+  if (Math.abs(dx) >= Math.abs(dy)) return dx >= 0 ? ['right', 'left'] : ['left', 'right']
+  return dy >= 0 ? ['bottom', 'top'] : ['top', 'bottom']
+}
+
+/** outer が inner をすっかり囲んでいるか */
+function contains(outer: Box, inner: Box): boolean {
+  return (
+    inner.x >= outer.x &&
+    inner.y >= outer.y &&
+    inner.x + inner.width <= outer.x + outer.width &&
+    inner.y + inner.height <= outer.y + outer.height
+  )
+}
+
+/** 中の箱の辺のうち、外の箱の縁にいちばん近い辺 */
+function nearestSide(inner: Box, outer: Box): LineSide {
+  const gaps: [LineSide, number][] = [
+    ['left', inner.x - outer.x],
+    ['right', outer.x + outer.width - (inner.x + inner.width)],
+    ['top', inner.y - outer.y],
+    ['bottom', outer.y + outer.height - (inner.y + inner.height)]
+  ]
+  return gaps.reduce((nearest, gap) => (gap[1] < nearest[1] ? gap : nearest))[0]
+}

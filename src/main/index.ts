@@ -1,13 +1,18 @@
 import { app, shell, BrowserWindow, dialog, ipcMain } from 'electron'
-import { readFile } from 'node:fs/promises'
+import { readFile, rm } from 'node:fs/promises'
 import { join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
-import type { OpenedFolder } from '../board/board-entry'
+import type { ChosenFolder, CreatedBoard, OpenedFolder } from '../board/board-entry'
+import { toBoardEdits, type BoardEdit } from '../board/board-edit'
+import { createBoardFile, toBoardFolder } from './board-creator'
 import { findBoards } from './board-search'
+import { editBoardFile } from './board-writer'
 
 // 今開いているフォルダで見つけた盤面。画面から読めるのはここにある盤面だけ
 let knownBoardPaths = new Set<string>()
+// 開いたフォルダ。盤面はこの中にだけ作る
+let openedRoot: string | null = null
 
 function createWindow(): void {
   // Create the browser window.
@@ -83,8 +88,52 @@ app.whenReady().then(() => {
     const root = result.filePaths[0]
     const boards = await findBoards(root)
     knownBoardPaths = new Set(boards.map((board) => board.path))
+    openedRoot = root
     return { root, boards }
   })
+
+  // 盤面を置くフォルダを選ぶ画面を出す。current（開いたフォルダからの相対パス）から始める。やめたら null
+  ipcMain.handle(
+    'choose-board-folder',
+    async (event, current: unknown): Promise<ChosenFolder | null> => {
+      if (openedRoot === null) throw new Error('フォルダを開いていない')
+      const window = BrowserWindow.fromWebContents(event.sender)
+      const options = {
+        title: '盤面を置くフォルダ',
+        defaultPath: join(openedRoot, typeof current === 'string' ? current : ''),
+        properties: ['openDirectory' as const, 'createDirectory' as const]
+      }
+      const result = window
+        ? await dialog.showOpenDialog(window, options)
+        : await dialog.showOpenDialog(options)
+      if (result.canceled || result.filePaths.length === 0) return null
+      return toBoardFolder(openedRoot, result.filePaths[0])
+    }
+  )
+
+  // 開いたフォルダの中の folder（相対パス）に、name の空の盤面を作り、一覧を読み直して返す
+  ipcMain.handle(
+    'create-board',
+    async (_event, folder: unknown, name: unknown): Promise<CreatedBoard> => {
+      const root = openedRoot
+      if (root === null || typeof folder !== 'string' || typeof name !== 'string') {
+        throw new Error('盤面を作れない')
+      }
+      const created = await createBoardFile(root, folder, name)
+      if ('error' in created) return { ok: false, error: created.error }
+      const boards = await findBoards(root)
+      // リンクのフォルダの中など、一覧に出ない所にできたら消して断る
+      if (!boards.some((board) => board.path === created.path)) {
+        await rm(created.path)
+        return {
+          ok: false,
+          error: 'このフォルダに作った盤面は一覧に出ないため、ここには作れません'
+        }
+      }
+      knownBoardPaths = new Set(boards.map((board) => board.path))
+      return { ok: true, opened: { root, boards }, path: created.path }
+    }
+  )
 
   // 一覧にある盤面ファイルの中身を返す
   ipcMain.handle('read-board', async (_event, path: unknown): Promise<string> => {
@@ -93,6 +142,17 @@ app.whenReady().then(() => {
     }
     return readFile(path, 'utf8')
   })
+
+  // 一覧にある盤面ファイルに、画面での編集を書き込み、それを元に戻す編集（取り消し用）を返す
+  ipcMain.handle(
+    'edit-board',
+    async (_event, path: unknown, edits: unknown): Promise<BoardEdit[]> => {
+      if (typeof path !== 'string' || !knownBoardPaths.has(path)) {
+        throw new Error('一覧にない盤面には書けない')
+      }
+      return editBoardFile(path, toBoardEdits(edits))
+    }
+  )
 
   createWindow()
 

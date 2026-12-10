@@ -1,14 +1,18 @@
-import type { CanvasColor } from '../../../board/board-model'
+import type { CanvasColor } from '../../board/board-model'
 
 // JSON Canvas のプリセット色は、具体的な色をアプリが決める。Tailwind の 500 番の色に合わせる
-const PRESETS: Record<string, string> = {
-  '1': '#ef4444', // 赤
-  '2': '#f97316', // 橙
-  '3': '#eab308', // 黄
-  '4': '#22c55e', // 緑
-  '5': '#06b6d4', // 水色
-  '6': '#a855f7' // 紫
-}
+export const PRESET_COLORS = [
+  { value: '1', name: '赤', css: '#ef4444' },
+  { value: '2', name: '橙', css: '#f97316' },
+  { value: '3', name: '黄', css: '#eab308' },
+  { value: '4', name: '緑', css: '#22c55e' },
+  { value: '5', name: '水色', css: '#06b6d4' },
+  { value: '6', name: '紫', css: '#a855f7' }
+] as const
+
+const PRESETS: Record<string, string> = Object.fromEntries(
+  PRESET_COLORS.map(({ value, css }) => [value, css])
+)
 
 /** 盤面の色を CSS の色にする。色がなければ undefined */
 export function toCssColor(color: CanvasColor | undefined): string | undefined {

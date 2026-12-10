@@ -6,11 +6,27 @@
 - アプリ本体は 1 つ。盤面は、リポジトリの中の好きなフォルダに置いた `.braincanvas/` に保存する
 - 保存はテキストで、Claude などのエージェントも直接読み書きできる
 
-今は最初の版を作っているところ。フォルダを開くと、その中の盤面の一覧が出る。盤面の中身の表示や編集はまだない。決まったことと決まっていないことは [docs/design.md](docs/design.md) にある。
+今は最初の版を作っているところ。盤面の一覧、カード・枠・線の表示と編集、Claude Code が書き換えた盤面をすぐ画面に出すところまでできている。履歴（前の版に戻す）はまだない。決まったことと決まっていないことは [docs/design.md](docs/design.md) にある。
 
-## 動かし方
+## 入れ方
+
+このリポジトリの一番上で：
 
 ```sh
 npm ci
+# braincanvas コマンド（~/.local/bin が PATH に入っていること）
+ln -s "$PWD/bin/braincanvas" ~/.local/bin/braincanvas
+# Claude Code の skill（盤面の書き方の決まりを、どのリポジトリの Claude Code にも教える）
+ln -s "$PWD/skills/braincanvas" ~/.claude/skills/braincanvas
+```
+
+## 使い方
+
+- `braincanvas [フォルダ]`：アプリを起動し、フォルダ（省略すると今いるフォルダ）を開く。起動のたびに、このリポジトリのコードをビルドしてから起動する
+- Claude Code には「今の話を盤面にして」などと頼む。Claude が書いた盤面は、一覧の上の ↻ で一覧に出る
+
+## 開発で動かす
+
+```sh
 npm run dev
 ```

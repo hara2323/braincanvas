@@ -1,4 +1,4 @@
-import { FolderOpen, Plus } from 'lucide-react'
+import { FolderOpen, Plus, RotateCw } from 'lucide-react'
 import { cn } from 'cn'
 import type { OpenedFolder } from '../../board/board-entry'
 import { Button } from '../ui/Button'
@@ -7,6 +7,8 @@ interface BoardListProps {
   folder: OpenedFolder | null
   selectedPath: string | null
   onOpenFolder: () => void
+  /** 開いたフォルダの中を探し直して、一覧を作り直す */
+  onReload: () => void
   /** 新しい盤面を作る画面を出す */
   onNewBoard: () => void
   onSelect: (path: string) => void
@@ -17,6 +19,7 @@ function BoardList({
   folder,
   selectedPath,
   onOpenFolder,
+  onReload,
   onNewBoard,
   onSelect
 }: BoardListProps): React.JSX.Element {
@@ -39,10 +42,23 @@ function BoardList({
     <aside className="flex w-64 shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground select-none">
       <div className="flex items-center justify-between px-4 pt-4 pb-2">
         <h2 className="text-xs font-semibold text-muted-foreground">盤面</h2>
-        <Button variant="outline" size="sm" onClick={onOpenFolder}>
-          <FolderOpen />
-          フォルダを開く
-        </Button>
+        <div className="flex items-center gap-1">
+          {/* 外で増えた・消えた盤面は、押すと一覧に出る（フォルダを見張りはしない） */}
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label="一覧を読み直す"
+            title="一覧を読み直す"
+            disabled={folder === null}
+            onClick={onReload}
+          >
+            <RotateCw />
+          </Button>
+          <Button variant="outline" size="sm" onClick={onOpenFolder}>
+            <FolderOpen />
+            フォルダを開く
+          </Button>
+        </div>
       </div>
       {folder === null ? (
         <>

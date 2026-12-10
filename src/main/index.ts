@@ -1,18 +1,33 @@
 import { app, shell, BrowserWindow, dialog, ipcMain } from 'electron'
-import { readFile, rm } from 'node:fs/promises'
+import { rm } from 'node:fs/promises'
 import { join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 import type { ChosenFolder, CreatedBoard, OpenedFolder } from '../board/board-entry'
-import { toBoardEdits, type BoardEdit } from '../board/board-edit'
+import { toBoardEdits, type EditResult } from '../board/board-edit'
 import { createBoardFile, toBoardFolder } from './board-creator'
 import { findBoards } from './board-search'
-import { editBoardFile } from './board-writer'
+import { BoardSync, type ShownBoard } from './board-sync'
+import { launchFolderArg, readLaunchFolder } from './launch-folder'
 
 // 今開いているフォルダで見つけた盤面。画面から読めるのはここにある盤面だけ
 let knownBoardPaths = new Set<string>()
 // 開いたフォルダ。盤面はこの中にだけ作る
 let openedRoot: string | null = null
+// フォルダを開こうとした回数。探している間に別のフォルダを開こうとしたかを見分ける
+let openCount = 0
+// 盤面ファイルの読み書きと見張り。外から変わったら画面に中身を送る
+const boardSync = new BoardSync()
+
+/** root を開き、その中の盤面の一覧を返す。探している間に別のフォルダを開こうとしたら null */
+async function openRoot(root: string): Promise<OpenedFolder | null> {
+  const count = ++openCount
+  const boards = await findBoards(root)
+  if (count !== openCount) return null
+  knownBoardPaths = new Set(boards.map((board) => board.path))
+  openedRoot = root
+  return { root, boards }
+}
 
 function createWindow(): void {
   // Create the browser window.
@@ -32,6 +47,9 @@ function createWindow(): void {
   mainWindow.on('ready-to-show', () => {
     mainWindow.show()
   })
+
+  // 窓を閉じたら、盤面の見張りをやめる（Mac では窓を閉じてもアプリは残る）
+  mainWindow.on('closed', () => boardSync.unwatchAll())
 
   // カードのリンクは新しい窓として来る。窓は開かず、http と https だけを外のブラウザで開く
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -85,10 +103,24 @@ app.whenReady().then(() => {
       ? await dialog.showOpenDialog(window, options)
       : await dialog.showOpenDialog(options)
     if (result.canceled || result.filePaths.length === 0) return null
-    const root = result.filePaths[0]
+    return openRoot(result.filePaths[0])
+  })
+
+  // コマンド（bin/braincanvas）から起動したときに渡されたフォルダを開き、その中の盤面の一覧を返す。
+  // 渡されていなければ null
+  ipcMain.handle('launch-folder', async (): Promise<OpenedFolder | null> => {
+    const root = await readLaunchFolder(process.argv, Boolean(process.defaultApp))
+    return root === null ? null : openRoot(root)
+  })
+
+  // 開いたフォルダの中を探し直し、盤面の一覧を作り直して返す（外で増えた・消えた盤面を一覧に出す）
+  ipcMain.handle('reload-boards', async (): Promise<OpenedFolder> => {
+    const root = openedRoot
+    if (root === null) throw new Error('フォルダを開いていない')
     const boards = await findBoards(root)
+    // 探している間に別のフォルダを開いたら、その一覧を上書きしない
+    if (openedRoot !== root) throw new Error('読み直している間に別のフォルダを開いた')
     knownBoardPaths = new Set(boards.map((board) => board.path))
-    openedRoot = root
     return { root, boards }
   })
 
@@ -135,24 +167,42 @@ app.whenReady().then(() => {
     }
   )
 
-  // 一覧にある盤面ファイルの中身を返す
-  ipcMain.handle('read-board', async (_event, path: unknown): Promise<string> => {
+  // 一覧にある盤面ファイルの中身と、その番号を返す
+  ipcMain.handle('read-board', async (_event, path: unknown): Promise<ShownBoard> => {
     if (typeof path !== 'string' || !knownBoardPaths.has(path)) {
       throw new Error('一覧にない盤面は読めない')
     }
-    return readFile(path, 'utf8')
+    return boardSync.read(path)
   })
 
-  // 一覧にある盤面ファイルに、画面での編集を書き込み、それを元に戻す編集（取り消し用）を返す
+  // 一覧にある盤面ファイルに、画面での編集を書き込み、それを元に戻す編集（取り消し用）を返す。
+  // shown は画面が出していた中身の番号。なければ 0 とし、保存の結果をいつも画面に送る（同じに保つ側に倒す）
   ipcMain.handle(
     'edit-board',
-    async (_event, path: unknown, edits: unknown): Promise<BoardEdit[]> => {
+    async (_event, path: unknown, edits: unknown, shown: unknown): Promise<EditResult> => {
       if (typeof path !== 'string' || !knownBoardPaths.has(path)) {
         throw new Error('一覧にない盤面には書けない')
       }
-      return editBoardFile(path, toBoardEdits(edits))
+      return boardSync.edit(path, toBoardEdits(edits), typeof shown === 'number' ? shown : 0)
     }
   )
+
+  // 一覧にある盤面ファイルを見張る。外から変わったら、頼んだ画面に 'board-changed' で
+  // 中身（読めなければ null）とその番号を送る
+  ipcMain.handle('watch-board', (event, path: unknown): void => {
+    if (typeof path !== 'string' || !knownBoardPaths.has(path)) {
+      throw new Error('一覧にない盤面は見張れない')
+    }
+    const sender = event.sender
+    boardSync.watch(path, (text, shown) => {
+      if (!sender.isDestroyed()) sender.send('board-changed', path, text, shown)
+    })
+  })
+
+  // 盤面ファイルの見張りをやめる
+  ipcMain.handle('unwatch-board', (_event, path: unknown): void => {
+    if (typeof path === 'string') boardSync.unwatch(path)
+  })
 
   createWindow()
 
@@ -163,11 +213,15 @@ app.whenReady().then(() => {
   })
 })
 
+// コマンドから起動したアプリは、Mac でも窓を閉じたら終わる。起動するたびに別のアプリとして動くため、
+// 残ると Dock に並び続け、コマンドもビルドし直さなくなる
+const launchedWithFolder = launchFolderArg(process.argv, Boolean(process.defaultApp)) !== null
+
 // Quit when all windows are closed, except on macOS. There, it's common
 // for applications and their menu bar to stay active until the user quits
 // explicitly with Cmd + Q.
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') {
+  if (process.platform !== 'darwin' || launchedWithFolder) {
     app.quit()
   }
 })

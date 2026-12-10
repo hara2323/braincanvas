@@ -11,7 +11,7 @@ export type BoardFlowNode = CardFlowNode | FrameFlowNode
 
 const LINE_COLOR = '#71717a' // 色のない線は灰色
 
-interface Box {
+export interface Box {
   x: number
   y: number
   width: number
@@ -21,21 +21,92 @@ interface Box {
 // 枠は線とカードの下に出す
 export const FRAME_Z_INDEX = -1
 
-/** 盤面のカードと枠をノードにする。色は盤面の値のまま持ち、出すときに CSS の色にする */
+// 足したばかりのカードと枠の大きさ。大きさの書いていないカードの幅と、枠の大きさにも使う
+export const NEW_CARD_SIZE = { width: 260, height: 140 }
+export const NEW_FRAME_SIZE = { width: 480, height: 320 }
+
+/** ids のノードだけを選んだ並び。選び方の変わらないノードは、同じものをそのまま返す */
+export function withSelection(nodes: BoardFlowNode[], ids: ReadonlySet<string>): BoardFlowNode[] {
+  return nodes.map((node) => {
+    const selected = ids.has(node.id)
+    return (node.selected === true) === selected ? node : { ...node, selected }
+  })
+}
+
+/** 外から変わって光らせているノードと線に付ける印（main.css で光らせる） */
+export const CHANGED_CLASS = 'is-changed'
+
+/** ids のノードか線に、光らせる印を付けた並び。印の要らないものは、同じものをそのまま返す */
+export function withGlow<T extends { id: string; className?: string }>(
+  items: T[],
+  ids: ReadonlySet<string>
+): T[] {
+  if (ids.size === 0) return items
+  return items.map((item) => (ids.has(item.id) ? { ...item, className: CHANGED_CLASS } : item))
+}
+
+/** ノードが枠か（重なりの順の決まりで、枠とカードを分けるのに使う） */
+export function isFrameNode(node: BoardFlowNode): boolean {
+  return node.type === 'frame'
+}
+
+/** 盤面のカードと枠をノードにする。色は盤面の値のまま持ち、出すときに CSS の色にする。
+ * 位置か大きさの書いていないもの（missing）は、アプリが置くまで次のように出す（use-card-placement が置く）。
+ * - 大きさがない：カードは幅を足すときと同じにし、高さは決めずに中身の高さを測らせる。枠は足すときと同じ大きさ
+ * - 位置がない：見えないようにし、選べず動かせないようにする
+ * `"frame"`（入れる枠の id）は data に持たせる（use-card-placement が枠の中に置いて消す） */
 export function toFlowNodes(board: Board): BoardFlowNode[] {
   return board.nodes.map((node): BoardFlowNode => {
+    const { color, missing, frame } = node
+    const isFrame = node.type === 'group'
+    const size = !missing?.size
+      ? { width: node.width, height: node.height }
+      : isFrame
+        ? NEW_FRAME_SIZE
+        : { width: NEW_CARD_SIZE.width }
     const common = {
       id: node.id,
       position: { x: node.x, y: node.y },
-      width: node.width,
-      height: node.height
+      ...size,
+      ...(missing?.position ? UNPLACED : {})
     }
-    const { color } = node
     if (node.type === 'group') {
-      return { ...common, type: 'frame', zIndex: FRAME_Z_INDEX, data: { label: node.label, color } }
+      return {
+        ...common,
+        type: 'frame',
+        zIndex: FRAME_Z_INDEX,
+        data: { label: node.label, color, missing, frame }
+      }
     }
-    return { ...common, type: 'card', data: { text: node.text, color } }
+    return { ...common, type: 'card', data: { text: node.text, color, missing, frame } }
   })
+}
+
+// 位置がまだ決まっていないノードの出し方（見えず、選べず、動かせない）。大きさは測れるように描く
+const UNPLACED = {
+  style: { visibility: 'hidden' },
+  selectable: false,
+  draggable: false,
+  connectable: false,
+  focusable: false
+} as const
+
+/** 置いたノード。位置と大きさを決め、置くまでの印（missing と frame）と出し方を外す */
+export function toPlacedNode(node: BoardFlowNode, box: Box): BoardFlowNode {
+  const placed = {
+    ...node,
+    position: { x: box.x, y: box.y },
+    width: box.width,
+    height: box.height,
+    style: undefined,
+    selectable: undefined,
+    draggable: undefined,
+    connectable: undefined,
+    focusable: undefined
+  }
+  return placed.type === 'card'
+    ? { ...placed, data: { ...placed.data, missing: undefined, frame: undefined } }
+    : { ...placed, data: { ...placed.data, missing: undefined, frame: undefined } }
 }
 
 /** ノードを盤面のカードか枠に戻す（toFlowNodes の逆）。位置と大きさは今のもの */

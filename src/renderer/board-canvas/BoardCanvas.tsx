@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Background,
   ConnectionMode,
@@ -7,22 +7,14 @@ import {
   ReactFlowProvider,
   useNodesState,
   useReactFlow,
-  type OnEdgesChange,
-  type ResizeParams,
-  type XYPosition
+  type ResizeParams
 } from '@xyflow/react'
 import '@xyflow/react/style.css'
 import { BringToFront, LayerArrowDown, LayerArrowUp, SendToBack } from 'lucide-react'
-import {
-  boxesOverlap,
-  createId,
-  moveInStack,
-  type BoardEdit,
-  type StackMove
-} from '../../board/board-edit'
-import { pasteEdits, pickCopy, placeCopy, readCopy, toCopyText } from '../../board/board-copy'
+import { changedIds } from '../../board/board-diff'
+import { createId, insertInStack, type BoardEdit, type Geometry } from '../../board/board-edit'
 import { parseBoard } from '../../board/board-file'
-import type { CanvasColor, Line, LineEnd } from '../../board/board-model'
+import type { Board, CanvasColor, Line, LineEnd } from '../../board/board-model'
 import BottomBar, { type BarSelection } from './BottomBar'
 import CardNode, { type CardFlowNode } from '../board-elements/CardNode'
 import FrameNode, {
@@ -33,19 +25,30 @@ import FrameNode, {
 import LineEdge, { type LineFlowEdge } from '../board-elements/LineEdge'
 import {
   FRAME_Z_INDEX,
-  nodesInside,
+  NEW_CARD_SIZE,
+  NEW_FRAME_SIZE,
+  isFrameNode,
   toBoardNode,
   toFlowEdges,
   toFlowNodes,
   toGeometryEdit,
+  withGlow,
   type BoardFlowNode
 } from './board-flow'
-import { historyFor } from './board-history'
 import { CardEditingContext } from '../board-elements/card-editing'
 import { FrameEditingContext } from '../board-elements/frame-editing'
 import { SaveGeometryContext } from '../board-elements/geometry-save'
 import { LineEditingContext } from '../board-elements/line-editing'
-import { isMouseWheel } from './scroll-device'
+import { useBoardClipboard } from './use-board-clipboard'
+import { useBoardSaving } from './use-board-saving'
+import { useBoardSelection } from './use-board-selection'
+import { useCardPlacement } from './use-card-placement'
+import { useChangeGlow } from './use-change-glow'
+import { useFrameDrag } from './use-frame-drag'
+import { useNodeOrderMenu } from './use-node-order-menu'
+import { useExternalChanges } from './use-external-changes'
+import { useUndoRedo } from './use-undo-redo'
+import { MAX_ZOOM, MIN_ZOOM, useWheelZoom } from './use-wheel-zoom'
 import {
   ContextMenu,
   ContextMenuContent,
@@ -59,22 +62,8 @@ const edgeTypes = { line: LineEdge }
 /** 足したばかりのカードや枠の操作の目印。続けて書いた中身や名前を、足したのと 1 回分の操作にまとめる */
 const addedKey = (id: string): string => `add:${id}`
 
-// 足したばかりのカードと枠の大きさ
-const NEW_CARD_SIZE = { width: 260, height: 140 }
-const NEW_FRAME_SIZE = { width: 480, height: 320 }
-
-// 拡大の範囲（React Flow の既定と同じ）と、マウスのホイールでの拡大の速さ（React Flow のスクロールでの拡大と同じ）
-const MIN_ZOOM = 0.5
-const MAX_ZOOM = 2
-const WHEEL_ZOOM_SPEED = 0.002
-
 // 線を枠につなぐのは、枠の縁からこの幅（画面の px）までの内側か、枠の名前の上で離したときだけ
 const FRAME_EDGE_MARGIN = 16
-
-/** 書いている途中の欄（カードの中身、枠の名前、線のラベル）での操作か */
-function isTyping(target: EventTarget | null): boolean {
-  return target instanceof Element && target.closest('textarea, input') !== null
-}
 
 /** 線を離した所にあるノードの id。枠の中の空いている所や、何もない所なら undefined */
 function nodeAtDropPoint(clientX: number, clientY: number): string | undefined {
@@ -106,12 +95,21 @@ function withColor(node: BoardFlowNode, color: CanvasColor | undefined): BoardFl
     : { ...node, data: { ...node.data, color } }
 }
 
-/** 枠と一緒に動かしている、枠の中のノード。動かし始めたときの位置で持つ */
-interface FrameDrag {
-  /** 動かしている枠の 1 つ。この枠の動いた量だけ中のノードを動かす */
-  anchorId: string
-  anchorStart: XYPosition
-  members: BoardFlowNode[]
+/** キャンバスの左上に出す知らせ。info は困りごとではない知らせ（赤くしない） */
+function Notice({
+  children,
+  info = false
+}: {
+  children: React.ReactNode
+  info?: boolean
+}): React.JSX.Element {
+  return (
+    <p
+      className={`rounded-md bg-background px-2 py-1 text-xs shadow-sm ${info ? 'text-foreground' : 'text-destructive'}`}
+    >
+      {children}
+    </p>
+  )
 }
 
 interface LoadedBoard {
@@ -179,136 +177,125 @@ interface BoardViewProps {
 function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.JSX.Element {
   const [nodes, setNodes, onNodesChange] = useNodesState<BoardFlowNode>(initialNodes)
   const [lines, setLines] = useState<Line[]>(initialLines)
-  const [selectedLineIds, setSelectedLineIds] = useState<ReadonlySet<string>>(() => new Set())
-  // 線は、ノードの今の位置から引き直す
-  const edges = useMemo(
-    () => toFlowEdges(lines, nodes, selectedLineIds),
-    [lines, nodes, selectedLineIds]
-  )
-  const [saveFailed, setSaveFailed] = useState(false)
+  const {
+    selectedNodes,
+    selectedLines,
+    selectedLineIds,
+    selectOnly,
+    clearLineSelection,
+    keepLinesSelected,
+    onEdgesChange,
+    onSelectionStart,
+    onSelectionEnd
+  } = useBoardSelection(nodes, setNodes, lines)
+  // 外から変わったカード・枠・線は、しばらく光らせる
+  const { glowing, glow } = useChangeGlow()
+  const shownNodes = useMemo(() => withGlow(nodes, glowing), [nodes, glowing])
   // 書いている途中のカード、ラベルを書いている途中の線、名前を書いている途中の枠
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editingLineId, setEditingLineId] = useState<string | null>(null)
   const [editingFrameId, setEditingFrameId] = useState<string | null>(null)
-  const frameDrag = useRef<FrameDrag | null>(null)
-  // 空いている所からドラッグして、四角で選んでいる途中か
-  const boxSelecting = useRef(false)
-  // 右クリックのメニューを当てるノード。右クリックしたときに覚え（pending）、メニューが開いたら移す
-  const pendingMenuIds = useRef<string[]>([])
-  const [menuNodeIds, setMenuNodeIds] = useState<string[]>([])
   // 足したばかりで、まだ書き終えていないカード。空のまま書き終えたら消す
   const justAddedId = useRef<string | null>(null)
-  const { screenToFlowPosition, deleteElements, getViewport, setViewport } = useReactFlow<
+  const { screenToFlowPosition, deleteElements, getNodes } = useReactFlow<
     BoardFlowNode,
     LineFlowEdge
   >()
   const flowRef = useRef<HTMLDivElement>(null)
-  // マウスが盤面の上にあるときの位置（画面の座標）。盤面の外なら null。貼る場所に使う
-  const pointer = useRef<XYPosition | null>(null)
-
-  // マウスのホイールは、ポインタの所を中心に拡大・縮小する。トラックパッドの 2 本指は React Flow が画面を動かす
-  // （panOnScroll）。ピンチと ⌘＋スクロールは React Flow が拡大・縮小する。
-  // React Flow より先に受けるため、キャンバスの外枠で捕まえ、マウスのホイールなら React Flow に渡さない
-  useEffect(() => {
-    const flow = flowRef.current
-    if (flow === null) return
-    const onWheel = (event: WheelEvent): void => {
-      if (event.ctrlKey || event.metaKey) return
-      if (event.target instanceof Element && event.target.closest('.nowheel') !== null) return
-      if (!isMouseWheel(event as WheelEvent & { wheelDeltaX?: number; wheelDeltaY?: number })) {
-        return
-      }
-      event.preventDefault()
-      event.stopPropagation()
-      const { x, y, zoom } = getViewport()
-      const box = flow.getBoundingClientRect()
-      const pointerX = event.clientX - box.left
-      const pointerY = event.clientY - box.top
-      const next = Math.min(
-        MAX_ZOOM,
-        Math.max(MIN_ZOOM, zoom * 2 ** (-event.deltaY * WHEEL_ZOOM_SPEED))
-      )
-      void setViewport({
-        x: pointerX - ((pointerX - x) * next) / zoom,
-        y: pointerY - ((pointerY - y) * next) / zoom,
-        zoom: next
-      })
-    }
-    flow.addEventListener('wheel', onWheel, { capture: true, passive: false })
-    return () => flow.removeEventListener('wheel', onWheel, { capture: true })
-  }, [getViewport, setViewport])
-
-  // 選んだものを全部外す。下のバーは「足す」に戻る
-  const clearSelection = useCallback(() => {
-    setNodes((current) =>
-      current.map((node) => (node.selected ? { ...node, selected: false } : node))
-    )
-    setSelectedLineIds(new Set())
-  }, [setNodes])
-
-  // Esc で選んだものを外す。書いている途中の欄の Esc は、その欄が受ける
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape' || event.isComposing) return
-      if (isTyping(event.target)) return
-      clearSelection()
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [clearSelection])
-
-  // 線の選び方は、React Flow から届く選ぶ・外すの知らせで覚える。
-  // 四角で選んでいる途中は、React Flow が片方の端だけ四角に入った線も選ぶので、選ぶ知らせは受けない
-  // （四角で選び終えたときに、両端とも選んだノードにある線を選ぶ）
-  const onEdgesChange: OnEdgesChange<LineFlowEdge> = useCallback((changes) => {
-    const selections = [...changes].filter(
-      (change) => change.type === 'select' && !(boxSelecting.current && change.selected)
-    )
-    if (selections.length === 0) return
-    setSelectedLineIds((current) => {
-      const next = new Set(current)
-      for (const change of selections) {
-        if (change.type !== 'select') continue
-        if (change.selected) next.add(change.id)
-        else next.delete(change.id)
-      }
-      return next
-    })
-  }, [])
+  useWheelZoom(flowRef)
 
   /** 盤面の中で使っている id（ノードと線） */
   const usedIds = (): Set<string> =>
     new Set([...nodes.map((node) => node.id), ...lines.map((line) => line.id)])
 
-  // ファイルに保存し、それを元に戻す編集（取り消し用）を返す。保存できなければ戻すものはない
-  const save = useCallback(
-    (edits: BoardEdit[]): Promise<BoardEdit[]> => {
-      if (path === null || edits.length === 0) return Promise.resolve([])
-      return window.braincanvas.editBoard(path, edits).then(
-        (undo) => {
-          setSaveFailed(false)
-          return undo
-        },
-        () => {
-          setSaveFailed(true)
-          return []
-        }
+  // ファイルへの保存と、⌘Z で取り消すための記録
+  const { saveFailed, markSaveFailed, save, saveEdits, saveStep, history } = useBoardSaving(path)
+
+  /** 今見えている範囲（盤面の座標） */
+  const visibleArea = (): Geometry | undefined => {
+    const rect = flowRef.current?.getBoundingClientRect()
+    if (rect === undefined) return undefined
+    const topLeft = screenToFlowPosition({ x: rect.left, y: rect.top })
+    const bottomRight = screenToFlowPosition({ x: rect.right, y: rect.bottom })
+    return {
+      x: topLeft.x,
+      y: topLeft.y,
+      width: bottomRight.x - topLeft.x,
+      height: bottomRight.y - topLeft.y
+    }
+  }
+  // 位置か大きさの書いていないカード・枠（Claude が座標を書かずに足したもの）を置き、ファイルに書き戻す
+  const unplaced = useCardPlacement({ nodes, setNodes, lines, save, glow, visibleArea })
+  // 線は、ノードの今の位置から引き直す。位置の決まっていない（見えない）ノードにつながる線は出さない
+  const edges = useMemo(() => {
+    const shownLines =
+      unplaced.size === 0
+        ? lines
+        : lines.filter((line) => !unplaced.has(line.fromNode) && !unplaced.has(line.toNode))
+    return withGlow(toFlowEdges(shownLines, nodes, selectedLineIds), glowing)
+  }, [lines, nodes, selectedLineIds, glowing, unplaced])
+  // 盤面の中身を画面に出し直す。選んでいたもので残っているものは選んだままにする
+  const showBoard = (board: Board): void => {
+    setNodes((current) => {
+      const selected = new Set(current.filter((node) => node.selected).map((node) => node.id))
+      return toFlowNodes(board).map((node) =>
+        selected.has(node.id) ? { ...node, selected: true } : node
       )
-    },
-    [path]
+    })
+    setLines(board.edges)
+    keepLinesSelected(new Set(board.edges.map((line) => line.id)))
+  }
+  // 盤面をファイルから読み直して出し直す（取り消し・やり直しの後）
+  const reload = async (): Promise<void> => {
+    if (path === null) return
+    showBoard(parseBoard(await window.braincanvas.readBoard(path)))
+  }
+
+  // ⌘Z で取り消し、⇧⌘Z でやり直す。戻したらファイルを読み直して出し直す。
+  // 自分の操作の後に外から変わった所は戻さず、しばらく知らせる
+  const { keptExternal } = useUndoRedo({ history, saveEdits, reload, onFail: markSaveFailed })
+
+  // 外から来た盤面を出し、今の画面から足されたものと変わったものを光らせる。
+  // ノードは React Flow が持つ今の値（直前に動かした位置も入る）を、盤面の形に戻して比べる
+  const showExternalBoard = (board: Board): void => {
+    glow(changedIds({ nodes: getNodes().map(toBoardNode), edges: lines }, board))
+    showBoard(board)
+  }
+
+  // 外から（Claude などが）書き換えたら、すぐ画面に出す。ドラッグや大きさの変更の途中なら、終えてから出す
+  const { unreadable, startInteraction, endInteraction } = useExternalChanges(
+    path,
+    showExternalBoard
   )
-  // 自分の操作として保存し、⌘Z で取り消せるように覚える。key は続きの操作と 1 回分にまとめるための目印
-  const saveStep = useCallback(
-    (edits: BoardEdit[], key?: string) => {
-      if (path === null || edits.length === 0) return
-      historyFor(path).record(save(edits), key)
-    },
-    [path, save]
+
+  // ノードの大きさを変え終えたら、位置と大きさを保存する
+  const geometryEditing = useMemo(
+    () => ({
+      start: startInteraction,
+      save: (id: string, geometry: ResizeParams) => {
+        saveStep([{ type: 'set-geometry', id, ...geometry }])
+        endInteraction()
+      }
+    }),
+    [saveStep, startInteraction, endInteraction]
   )
-  const saveGeometry = useCallback(
-    (id: string, geometry: ResizeParams) => saveStep([{ type: 'set-geometry', id, ...geometry }]),
-    [saveStep]
-  )
+
+  // 足したノードと線を画面に出して、足したものだけを選び、自分の操作として保存する。
+  // ノードは重なりの順の決まりどおりに入れる（枠は最後の枠のすぐ後、カードは末尾）
+  const addElements = (
+    addedNodes: BoardFlowNode[],
+    addedLines: Line[],
+    edits: BoardEdit[],
+    key?: string
+  ): void => {
+    setNodes((current) => insertInStack(current, addedNodes, isFrameNode))
+    setLines((current) => [...current, ...addedLines])
+    selectOnly(
+      addedNodes.map((node) => node.id),
+      addedLines.map((line) => line.id)
+    )
+    saveStep(edits, key)
+  }
 
   // 画面の座標（client）を真ん中にして空のカードを足し、そのまま書き始める。足したカードは一番上に出る。
   // 盤面を開いていなければ保存先がなく、書いたものが消えるので足さない
@@ -324,17 +311,16 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
         y: Math.round(center.y - NEW_CARD_SIZE.height / 2)
       },
       ...NEW_CARD_SIZE,
-      data: { text: '' },
-      selected: true
+      data: { text: '' }
     }
-    setNodes((current) => [
-      ...current.map((node) => (node.selected ? { ...node, selected: false } : node)),
-      card
-    ])
-    setSelectedLineIds(new Set())
+    addElements(
+      [card],
+      [],
+      [{ type: 'add-card', id, text: '', ...card.position, ...NEW_CARD_SIZE }],
+      addedKey(id)
+    )
     setEditingId(id)
     justAddedId.current = id
-    saveStep([{ type: 'add-card', id, text: '', ...card.position, ...NEW_CARD_SIZE }], addedKey(id))
   }
 
   // 書き終えたら表示に戻し、中身が変わっていれば保存する。足したばかりのカードが空のままなら消す。
@@ -344,7 +330,6 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
       setEditingId((current) => (current === id ? null : current))
       const justAdded = justAddedId.current === id
       if (justAdded) justAddedId.current = null
-      const history = path === null ? null : historyFor(path)
       if (justAdded && (text ?? '').trim() === '') {
         setNodes((current) => current.filter((node) => node.id !== id))
         // 足したことも取り消しの記録に残さない
@@ -361,7 +346,7 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
       const undo = save([{ type: 'set-text', id, text }])
       if (!(justAdded && history?.mergeIntoLast(addedKey(id), undo))) history?.record(undo)
     },
-    [path, save, setNodes]
+    [history, save, setNodes]
   )
   const cardEditing = useMemo(
     () => ({ editingId, finish: finishEditing }),
@@ -384,22 +369,15 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
       },
       ...NEW_FRAME_SIZE,
       zIndex: FRAME_Z_INDEX,
-      data: {},
-      selected: true
+      data: {}
     }
-    setNodes((current) => {
-      const deselected = current.map((node) =>
-        node.selected ? { ...node, selected: false } : node
-      )
-      const lastFrame = deselected.findLastIndex((node) => node.type === 'frame')
-      return [...deselected.slice(0, lastFrame + 1), frame, ...deselected.slice(lastFrame + 1)]
-    })
-    setSelectedLineIds(new Set())
-    setEditingFrameId(id)
-    saveStep(
+    addElements(
+      [frame],
+      [],
       [{ type: 'add-frame', id, label: '', ...frame.position, ...NEW_FRAME_SIZE }],
       addedKey(id)
     )
+    setEditingFrameId(id)
   }
 
   // 枠の名前を書き終えたら表示に戻し、変わっていれば保存する。空白だけなら名前を消す。
@@ -407,7 +385,6 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
   const finishFrameLabel = useCallback(
     (id: string, label: string | null) => {
       setEditingFrameId((current) => (current === id ? null : current))
-      const history = path === null ? null : historyFor(path)
       if (label === null) {
         history?.closeLast(addedKey(id))
         return
@@ -423,61 +400,37 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
       const undo = save([{ type: 'set-frame-label', id, label }])
       if (!history?.mergeIntoLast(addedKey(id), undo)) history?.record(undo)
     },
-    [path, save, setNodes]
+    [history, save, setNodes]
   )
   const frameEditing = useMemo(
     () => ({ editingId: editingFrameId, finish: finishFrameLabel }),
     [editingFrameId, finishFrameLabel]
   )
 
-  // 枠を動かし始めたら、その枠の中にすっかり入っているノードを覚えておき、一緒に動かす
-  const startFrameDrag = (dragged: BoardFlowNode[]): void => {
-    const anchor = dragged.find((node) => node.type === 'frame')
-    const members = anchor === undefined ? [] : nodesInside(dragged, nodes)
-    frameDrag.current =
-      anchor === undefined || members.length === 0
-        ? null
-        : { anchorId: anchor.id, anchorStart: { ...anchor.position }, members }
-  }
-
+  // 枠を動かすときは、中にすっかり入っているノードも一緒に動かす。
   // ドラッグを離したら、動かしたノード（複数のときは全部。枠の中のノードも）の位置を保存する
-  const finishDrag = (dragged: BoardFlowNode[]): void => {
-    const members = moveFrameMembers(dragged)
-    frameDrag.current = null
-    saveStep([...dragged, ...members].map(toGeometryEdit))
-  }
-
-  /** 枠の動いた量だけ中のノードを動かし、動かした後の中のノードを返す */
-  const moveFrameMembers = (dragged: BoardFlowNode[]): BoardFlowNode[] => {
-    const drag = frameDrag.current
-    const anchor = dragged.find((node) => node.id === drag?.anchorId)
-    if (drag === null || anchor === undefined) return []
-    const dx = anchor.position.x - drag.anchorStart.x
-    const dy = anchor.position.y - drag.anchorStart.y
-    const moved = new Map(
-      drag.members.map((member) => [
-        member.id,
-        { x: member.position.x + dx, y: member.position.y + dy }
-      ])
-    )
-    setNodes((current) =>
-      current.map((node) => {
-        const position = moved.get(node.id)
-        return position === undefined ? node : { ...node, position }
-      })
-    )
-    return drag.members.map((member) => ({ ...member, position: moved.get(member.id)! }))
+  const frameDrag = useFrameDrag(nodes, setNodes, (moved) => saveStep(moved.map(toGeometryEdit)))
+  // ドラッグ（ノードでも、選んだもの全体の四角でも）。外からの変更は、離して保存を頼んだ後に出す
+  const drag = {
+    start: (dragged: BoardFlowNode[]) => {
+      startInteraction()
+      frameDrag.start(dragged)
+    },
+    move: frameDrag.move,
+    finish: (dragged: BoardFlowNode[]) => {
+      frameDrag.finish(dragged)
+      endInteraction()
+    }
   }
 
   // 線を足す。足した線を選び、下のバーで矢印をすぐ変えられるようにする
   const addLine = (fromNode: string, toNode: string): void => {
     const id = createId(usedIds())
-    setLines((current) => [...current, { id, fromNode, fromEnd: 'none', toNode, toEnd: 'arrow' }])
-    setNodes((current) =>
-      current.map((node) => (node.selected ? { ...node, selected: false } : node))
+    addElements(
+      [],
+      [{ id, fromNode, fromEnd: 'none', toNode, toEnd: 'arrow' }],
+      [{ type: 'add-line', id, fromNode, toNode }]
     )
-    setSelectedLineIds(new Set([id]))
-    saveStep([{ type: 'add-line', id, fromNode, toNode }])
   }
 
   const setLineEnds = useCallback(
@@ -509,8 +462,6 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
   )
 
   // 何か選んでいるときは、下のバーをその編集にする
-  const selectedNodes = nodes.filter((node) => node.selected)
-  const selectedLines = lines.filter((line) => selectedLineIds.has(line.id))
   const barSelection: BarSelection | null =
     selectedNodes.length + selectedLines.length === 0
       ? null
@@ -543,170 +494,19 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
     })
   }
 
-  // 重なりの順で、ノードを一番上・1 つ上・1 つ下・一番下に移す（枠は枠どうし、カードはカードどうしの中で）
-  const moveNodes = (ids: string[], to: StackMove): void => {
-    const moving = new Set(ids)
-    const boxOf = (node: BoardFlowNode): Parameters<typeof boxesOverlap>[0] => ({
-      ...node.position,
-      width: node.width ?? 0,
-      height: node.height ?? 0
-    })
-    setNodes((current) =>
-      moveInStack(
-        current,
-        (node) => moving.has(node.id),
-        to,
-        (node) => node.type === 'frame',
-        (a, b) => boxesOverlap(boxOf(a), boxOf(b))
-      )
-    )
-    saveStep([{ type: 'move-nodes', ids, to }])
-  }
+  // カードと枠の右クリックのメニュー（重なりの順）
+  const orderMenu = useNodeOrderMenu(selectedNodes, selectOnly, setNodes, saveStep)
 
-  // コピー（⌘C）：選んでいるカードと枠に、選んだ枠の中にすっかり入っているものを足し、両端とも入っている線と一緒に
-  // JSON Canvas の形でクリップボードに書く。コピーしたノードの id を返す。
-  // 書いている途中の欄の中や、ノードを選んでいないときは何もせず、文字のコピーに任せる
-  const copySelection = (event: ClipboardEvent): string[] | null => {
-    if (isTyping(event.target) || selectedNodes.length === 0 || event.clipboardData === null) {
-      return null
-    }
-    const ids = new Set(
-      [...selectedNodes, ...nodesInside(selectedNodes, nodes)].map((node) => node.id)
-    )
-    const copy = pickCopy({ nodes: nodes.map(toBoardNode), edges: lines }, ids)
-    event.clipboardData.setData('text/plain', toCopyText(copy))
-    event.preventDefault()
-    return [...ids]
-  }
-  const onCopy = useEffectEvent((event: ClipboardEvent) => {
-    copySelection(event)
+  // ⌘C・⌘X・⌘V。貼る場所に使うため、マウスの位置を覚える
+  const pointerTracking = useBoardClipboard({
+    canPaste: path !== null,
+    nodes,
+    lines,
+    selectedNodes,
+    flowRef,
+    usedIds,
+    addElements
   })
-  // 切り取り（⌘X）：コピーしたもの（枠の中のものも）を消す。消したノードにつながる線も消える
-  const onCut = useEffectEvent((event: ClipboardEvent) => {
-    const ids = copySelection(event)
-    if (ids !== null) void deleteElements({ nodes: ids.map((id) => ({ id })) })
-  })
-  // 貼り付け（⌘V）：全体の真ん中をマウスの位置（盤面の外なら見えている範囲の真ん中）に合わせて貼り、
-  // 貼ったものだけを選ぶ。JSON Canvas の形でない文字は貼らない
-  const onPaste = useEffectEvent((event: ClipboardEvent) => {
-    if (path === null || isTyping(event.target)) return
-    const copy = readCopy(event.clipboardData?.getData('text/plain') ?? '')
-    const flow = flowRef.current
-    if (copy === null || flow === null) return
-    event.preventDefault()
-    const box = flow.getBoundingClientRect()
-    const at = pointer.current ?? { x: box.left + box.width / 2, y: box.top + box.height / 2 }
-    const placed = placeCopy(copy, screenToFlowPosition(at), usedIds())
-    const pasted = toFlowNodes(placed).map((node) => ({ ...node, selected: true }))
-    setNodes((current) => {
-      const deselected = current.map((node) =>
-        node.selected ? { ...node, selected: false } : node
-      )
-      const lastFrame = deselected.findLastIndex((node) => node.type === 'frame')
-      return [
-        ...deselected.slice(0, lastFrame + 1),
-        ...pasted.filter((node) => node.type === 'frame'),
-        ...deselected.slice(lastFrame + 1),
-        ...pasted.filter((node) => node.type === 'card')
-      ]
-    })
-    setLines((current) => [...current, ...placed.edges])
-    setSelectedLineIds(new Set(placed.edges.map((line) => line.id)))
-    saveStep(pasteEdits(placed))
-  })
-  useEffect(() => {
-    const copy = (event: ClipboardEvent): void => onCopy(event)
-    const cut = (event: ClipboardEvent): void => onCut(event)
-    const paste = (event: ClipboardEvent): void => onPaste(event)
-    document.addEventListener('copy', copy)
-    document.addEventListener('cut', cut)
-    document.addEventListener('paste', paste)
-    return () => {
-      document.removeEventListener('copy', copy)
-      document.removeEventListener('cut', cut)
-      document.removeEventListener('paste', paste)
-    }
-  }, [])
-
-  // 盤面をファイルから読み直して出し直す（取り消し・やり直しの後）。選んでいたもので残っているものは選んだままにする
-  const reload = async (): Promise<void> => {
-    if (path === null) return
-    const board = parseBoard(await window.braincanvas.readBoard(path))
-    setNodes((current) => {
-      const selected = new Set(current.filter((node) => node.selected).map((node) => node.id))
-      return toFlowNodes(board).map((node) =>
-        selected.has(node.id) ? { ...node, selected: true } : node
-      )
-    })
-    setLines(board.edges)
-    const lineIds = new Set(board.edges.map((line) => line.id))
-    setSelectedLineIds((current) => new Set([...current].filter((id) => lineIds.has(id))))
-  }
-
-  // 取り消し・やり直しは 1 つずつ順に行う（続けて押しても順番が入れ替わらないように）
-  const travelQueue = useRef<Promise<void>>(Promise.resolve())
-  const travel = (direction: 'undo' | 'redo'): void => {
-    if (path === null) return
-    const history = historyFor(path)
-    travelQueue.current = travelQueue.current
-      .then(async () => {
-        // 何も変えなかった操作（保存できなかったものなど）は飛ばす
-        for (;;) {
-          const step = direction === 'undo' ? history.takeUndo() : history.takeRedo()
-          if (step === undefined) return
-          const edits = await step
-          if (edits.length === 0) continue
-          const back = save(edits)
-          if (direction === 'undo') history.pushRedo(back)
-          else history.pushUndo(back)
-          await back
-          await reload()
-          return
-        }
-      })
-      .catch(() => setSaveFailed(true))
-  }
-  // ⌘Z で取り消し、⇧⌘Z でやり直す（Windows・Linux では Ctrl+Z、Ctrl+Shift+Z、Ctrl+Y）。
-  // 書いている途中の欄では、文字の取り消し・やり直しに任せる
-  const onUndoKey = useEffectEvent((event: KeyboardEvent) => {
-    if (event.isComposing || event.altKey || isTyping(event.target)) return
-    if (!event.metaKey && !event.ctrlKey) return
-    const key = event.key.toLowerCase()
-    const direction =
-      key === 'z'
-        ? event.shiftKey
-          ? 'redo'
-          : 'undo'
-        : key === 'y' && event.ctrlKey
-          ? 'redo'
-          : null
-    if (direction === null) return
-    event.preventDefault()
-    travel(direction)
-  })
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent): void => onUndoKey(event)
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [])
-
-  // カードか枠を右クリックしたら、メニューを当てるノードを覚える。選んでいるものを右クリックしたら選んでいるもの全部、
-  // 選んでいないものを右クリックしたら、それだけを選んで当てる
-  const onNodeContextMenu = (node: BoardFlowNode): void => {
-    if (node.selected === true) {
-      pendingMenuIds.current = selectedNodes.map((selected) => selected.id)
-      return
-    }
-    setNodes((current) =>
-      current.map((other) =>
-        other.selected !== (other.id === node.id)
-          ? { ...other, selected: other.id === node.id }
-          : other
-      )
-    )
-    setSelectedLineIds(new Set())
-    pendingMenuIds.current = [node.id]
-  }
 
   // ノードや線が消えたら、ファイルからも消す。枠を消しても中のノードは残す。
   // 消したノードにつながる線は、ノードと一緒に消える
@@ -721,7 +521,7 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
     const lineIds = new Set(deletedEdges.map((edge) => edge.id))
     const attached = (line: Line): boolean => nodeIds.has(line.fromNode) || nodeIds.has(line.toNode)
     setLines((current) => current.filter((line) => !lineIds.has(line.id) && !attached(line)))
-    setSelectedLineIds(new Set())
+    clearLineSelection()
     saveStep([
       ...[...nodeIds].map((id): BoardEdit => ({ type: 'remove-node', id })),
       ...lines
@@ -731,67 +531,38 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
   }
 
   return (
-    <SaveGeometryContext value={saveGeometry}>
+    <SaveGeometryContext value={geometryEditing}>
       <CardEditingContext value={cardEditing}>
         <LineEditingContext value={lineEditing}>
           <FrameEditingContext value={frameEditing}>
             {/* 右クリックのメニュー。カードか枠の上で右クリックしたときだけ開く（線や空いている所では開かない） */}
-            <ContextMenu
-              onOpenChange={(open, details) => {
-                if (!open) return
-                const ids = pendingMenuIds.current
-                pendingMenuIds.current = []
-                if (ids.length === 0) {
-                  details.cancel()
-                  return
-                }
-                setMenuNodeIds(ids)
-              }}
-            >
+            <ContextMenu onOpenChange={orderMenu.onOpenChange}>
               <ContextMenuTrigger className="h-full w-full">
                 <ReactFlow
                   ref={flowRef}
-                  onMouseMove={(event) => {
-                    pointer.current = { x: event.clientX, y: event.clientY }
-                  }}
-                  onMouseLeave={() => {
-                    pointer.current = null
-                  }}
-                  nodes={nodes}
+                  onMouseMove={pointerTracking.onMouseMove}
+                  onMouseLeave={pointerTracking.onMouseLeave}
+                  nodes={shownNodes}
                   edges={edges}
                   onNodesChange={onNodesChange}
                   onEdgesChange={onEdgesChange}
                   // 枠を動かすときは、中にすっかり入っているノードも一緒に動かす
-                  onNodeDragStart={(_event, _node, dragged) => startFrameDrag(dragged)}
-                  onNodeDrag={(_event, _node, dragged) => moveFrameMembers(dragged)}
-                  onNodeDragStop={(_event, _node, dragged) => finishDrag(dragged)}
+                  onNodeDragStart={(_event, _node, dragged) => drag.start(dragged)}
+                  onNodeDrag={(_event, _node, dragged) => drag.move(dragged)}
+                  onNodeDragStop={(_event, _node, dragged) => drag.finish(dragged)}
                   // 四角で選んだあとは、選んだもの全体を囲む四角をつまんで動かす。ノードを動かすときと同じに扱う
-                  onSelectionDragStart={(_event, dragged) => startFrameDrag(dragged)}
-                  onSelectionDrag={(_event, dragged) => moveFrameMembers(dragged)}
-                  onSelectionDragStop={(_event, dragged) => finishDrag(dragged)}
+                  onSelectionDragStart={(_event, dragged) => drag.start(dragged)}
+                  onSelectionDrag={(_event, dragged) => drag.move(dragged)}
+                  onSelectionDragStop={(_event, dragged) => drag.finish(dragged)}
                   // 四角で選び終えたら、両端とも選んだノードにある線を選ぶ
-                  onSelectionStart={() => {
-                    boxSelecting.current = true
-                  }}
-                  onSelectionEnd={() => {
-                    boxSelecting.current = false
-                    const selected = new Set(selectedNodes.map((node) => node.id))
-                    setSelectedLineIds(
-                      new Set(
-                        lines
-                          .filter(
-                            (line) => selected.has(line.fromNode) && selected.has(line.toNode)
-                          )
-                          .map((line) => line.id)
-                      )
-                    )
-                  }}
+                  onSelectionStart={onSelectionStart}
+                  onSelectionEnd={onSelectionEnd}
                   onDelete={onDelete}
                   // カードか枠の右クリックで、最前面・最背面のメニューを出す
-                  onNodeContextMenu={(_event, node) => onNodeContextMenu(node)}
-                  onSelectionContextMenu={(_event, selected) => {
-                    pendingMenuIds.current = selected.map((node) => node.id)
-                  }}
+                  onNodeContextMenu={(_event, node) => orderMenu.onNodeContextMenu(node)}
+                  onSelectionContextMenu={(_event, selected) =>
+                    orderMenu.onSelectionContextMenu(selected)
+                  }
                   // カードをダブルクリックすると書き始める。枠の名前の上なら名前を書き始め、
                   // 枠の中の空いている所なら、そこにカードを足す
                   onNodeDoubleClick={(event, node) => {
@@ -868,17 +639,17 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
                 </ReactFlow>
               </ContextMenuTrigger>
               <ContextMenuContent>
-                <ContextMenuItem onClick={() => moveNodes(menuNodeIds, 'front')}>
+                <ContextMenuItem onClick={() => orderMenu.moveTo('front')}>
                   <BringToFront />
                   最前面へ
                 </ContextMenuItem>
-                <ContextMenuItem onClick={() => moveNodes(menuNodeIds, 'forward')}>
+                <ContextMenuItem onClick={() => orderMenu.moveTo('forward')}>
                   <LayerArrowUp />1 つ前面へ
                 </ContextMenuItem>
-                <ContextMenuItem onClick={() => moveNodes(menuNodeIds, 'backward')}>
+                <ContextMenuItem onClick={() => orderMenu.moveTo('backward')}>
                   <LayerArrowDown />1 つ背面へ
                 </ContextMenuItem>
-                <ContextMenuItem onClick={() => moveNodes(menuNodeIds, 'back')}>
+                <ContextMenuItem onClick={() => orderMenu.moveTo('back')}>
                   <SendToBack />
                   最背面へ
                 </ContextMenuItem>
@@ -887,10 +658,12 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
           </FrameEditingContext>
         </LineEditingContext>
       </CardEditingContext>
-      {saveFailed && (
-        <p className="absolute top-3 left-3 rounded-md bg-background px-2 py-1 text-xs text-destructive shadow-sm">
-          保存できませんでした
-        </p>
+      {(saveFailed || unreadable || keptExternal) && (
+        <div className="absolute top-3 left-3 flex flex-col items-start gap-1">
+          {saveFailed && <Notice>保存できませんでした</Notice>}
+          {unreadable && <Notice>外からの変更を読めませんでした</Notice>}
+          {keptExternal && <Notice info>外から変わった所は戻しませんでした</Notice>}
+        </div>
       )}
     </SaveGeometryContext>
   )

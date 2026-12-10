@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { OpenedFolder } from '../board/board-entry'
 import BoardCanvas from './board-canvas/BoardCanvas'
 import BoardList from './board-list/BoardList'
@@ -11,11 +11,32 @@ function App(): React.JSX.Element {
   // 新しい盤面を作る画面を出しているか
   const [creating, setCreating] = useState(false)
 
+  // コマンドから起動したときは、渡されたフォルダを開く
+  useEffect(() => {
+    void window.braincanvas.launchFolder().then((opened) => {
+      if (opened !== null) setFolder(opened)
+    })
+  }, [])
+
   const openFolder = async (): Promise<void> => {
     const opened = await window.braincanvas.openFolder()
     if (opened === null) return
     setFolder(opened)
     setSelectedPath(null)
+  }
+
+  // 開いたフォルダの中を探し直し、一覧を作り直す（外で増えた・消えた盤面を出す）。
+  // 開いている盤面が消えていたら閉じる
+  const reloadBoards = async (): Promise<void> => {
+    let reloaded: OpenedFolder
+    try {
+      reloaded = await window.braincanvas.reloadBoards()
+    } catch {
+      // 探している間に別のフォルダを開いたときは、そちらの一覧のままにする
+      return
+    }
+    setFolder(reloaded)
+    setSelectedPath((path) => (reloaded.boards.some((board) => board.path === path) ? path : null))
   }
 
   // 作った盤面は、読み直した一覧に入れて開く
@@ -34,6 +55,7 @@ function App(): React.JSX.Element {
         folder={folder}
         selectedPath={selectedPath}
         onOpenFolder={openFolder}
+        onReload={() => void reloadBoards()}
         onNewBoard={() => setCreating(true)}
         onSelect={setSelectedPath}
       />

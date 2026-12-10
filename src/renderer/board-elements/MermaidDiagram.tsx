@@ -2,6 +2,9 @@ import { useEffect, useState } from 'react'
 
 type MermaidApi = (typeof import('mermaid'))['default']
 
+/** 図を描いている途中に出す文字の印。描き終えてから大きさを測るのに使う（use-card-placement） */
+export const DIAGRAM_PENDING_CLASS = 'diagram-pending'
+
 let mermaidPromise: Promise<MermaidApi> | null = null
 let renderCount = 0
 
@@ -50,7 +53,9 @@ function MermaidDiagram({ source }: { source: string }): React.JSX.Element {
   }, [source])
 
   if (rendered === null || rendered.source !== source) {
-    return <p className="text-xs text-muted-foreground">図を描いています…</p>
+    return (
+      <p className={`${DIAGRAM_PENDING_CLASS} text-xs text-muted-foreground`}>図を描いています…</p>
+    )
   }
   if (rendered.svg === null) {
     return (

@@ -1,4 +1,5 @@
 import { useContext, useEffect, useRef } from 'react'
+import type { MissingGeometry } from '../../board/board-model'
 import { NodeResizer, type Node, type NodeProps } from '@xyflow/react'
 import Markdown, { type Components, type ExtraProps } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -8,8 +9,13 @@ import { CardEditingContext } from './card-editing'
 import { toCssColor, toTint } from './canvas-color'
 import { SaveGeometryContext } from './geometry-save'
 
-/** カード。color は盤面の色（プリセットか "#RRGGBB"） */
-export type CardFlowNode = Node<{ text: string; color?: string }, 'card'>
+/** カード。color は盤面の色（プリセットか "#RRGGBB"）。
+ * missing はファイルに書いていなかった位置と大きさ（アプリが決めて書き戻すまでの印）。
+ * frame はファイルに書いてあった `"frame"`（入れる枠の id。アプリがその枠の中に置いて消すまでの印） */
+export type CardFlowNode = Node<
+  { text: string; color?: string; missing?: MissingGeometry; frame?: string },
+  'card'
+>
 
 // 標準の Markdown に加えて、GitHub 式（表・打ち消し線・チェックリスト・URL の自動リンク）を読む。
 // 生の HTML は文字のまま出す（react-markdown の既定。rehype-raw は使わない）
@@ -88,7 +94,7 @@ function CardEditor({ text, onFinish }: CardEditorProps): React.JSX.Element {
 // キャンバスの上のカード。中身の Markdown を整えて出す。色があれば縁をその色にし、面を薄く塗る。
 // 選んでいる間は、縁をつまんで大きさを変えられる。書いている間は、Markdown を書く欄に替わる
 function CardNode({ id, data, selected }: NodeProps<CardFlowNode>): React.JSX.Element {
-  const saveGeometry = useContext(SaveGeometryContext)
+  const geometry = useContext(SaveGeometryContext)
   const editing = useContext(CardEditingContext)
   const color = toCssColor(data.color)
   const colorStyle =
@@ -99,7 +105,8 @@ function CardNode({ id, data, selected }: NodeProps<CardFlowNode>): React.JSX.El
         isVisible={selected}
         minWidth={120}
         minHeight={60}
-        onResizeEnd={(_event, geometry) => saveGeometry(id, geometry)}
+        onResizeStart={geometry.start}
+        onResizeEnd={(_event, params) => geometry.save(id, params)}
       />
       <div
         className="card-markdown h-full w-full overflow-hidden rounded-lg border bg-background p-3 text-sm shadow-sm"

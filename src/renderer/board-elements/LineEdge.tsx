@@ -57,6 +57,8 @@ function cubicPath([p0, p1, p2, p3]: Point[]): [string, number, number] {
 
 // 選んでいる線の下に敷く帯の色（大きさを変える枠と同じ青）
 const SELECTED_COLOR = '#3367d9'
+// 外から変わった線の下に敷く帯の印
+const LINE_GLOW_CLASS = 'line-glow'
 
 interface LabelEditorProps {
   label: string
@@ -136,6 +138,14 @@ function LineEdge({
           strokeLinecap="round"
         />
       )}
+      {/* 外から変わったときだけ見える琥珀色の帯。見せ方は main.css（線に is-changed が付いている間） */}
+      <path
+        d={path}
+        className={LINE_GLOW_CLASS}
+        fill="none"
+        strokeWidth={8}
+        strokeLinecap="round"
+      />
       <BaseEdge path={path} style={style} markerStart={markerStart} markerEnd={markerEnd} />
       {(isEditing || text !== '') && (
         <EdgeLabelRenderer>

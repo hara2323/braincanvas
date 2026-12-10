@@ -20,5 +20,9 @@ export function boardNameProblem(name: string): string | null {
   return null
 }
 
+/** アプリが盤面ファイルを新しく書くときの字下げ（2 文字の空白） */
+export const NEW_BOARD_INDENT = 2
+
 /** 空の盤面ファイルの中身（JSON Canvas） */
-export const EMPTY_BOARD_TEXT = JSON.stringify({ nodes: [], edges: [] }, null, 2) + '\n'
+export const EMPTY_BOARD_TEXT =
+  JSON.stringify({ nodes: [], edges: [] }, null, NEW_BOARD_INDENT) + '\n'

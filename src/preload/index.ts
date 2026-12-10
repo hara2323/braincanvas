@@ -6,6 +6,8 @@ import type { ChosenFolder, CreatedBoard, OpenedFolder } from '../board/board-en
 const api = {
   /** フォルダを選ぶ画面を出し、その中の盤面の一覧を返す。やめたら null */
   openFolder: (): Promise<OpenedFolder | null> => ipcRenderer.invoke('open-folder'),
+  /** コマンドから起動したときに渡されたフォルダを開き、その中の盤面の一覧を返す。渡されていなければ null */
+  launchFolder: (): Promise<OpenedFolder | null> => ipcRenderer.invoke('launch-folder'),
   /** 開いたフォルダの中を探し直し、盤面の一覧を作り直して返す */
   reloadBoards: (): Promise<OpenedFolder> => ipcRenderer.invoke('reload-boards'),
   /** 一覧にある盤面ファイルの中身を返す */

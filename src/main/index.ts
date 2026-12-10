@@ -8,13 +8,26 @@ import { toBoardEdits, type EditResult } from '../board/board-edit'
 import { createBoardFile, toBoardFolder } from './board-creator'
 import { findBoards } from './board-search'
 import { BoardSync } from './board-sync'
+import { launchFolderArg, readLaunchFolder } from './launch-folder'
 
 // 今開いているフォルダで見つけた盤面。画面から読めるのはここにある盤面だけ
 let knownBoardPaths = new Set<string>()
 // 開いたフォルダ。盤面はこの中にだけ作る
 let openedRoot: string | null = null
+// フォルダを開こうとした回数。探している間に別のフォルダを開こうとしたかを見分ける
+let openCount = 0
 // 盤面ファイルの読み書きと見張り。外から変わったら画面に中身を送る
 const boardSync = new BoardSync()
+
+/** root を開き、その中の盤面の一覧を返す。探している間に別のフォルダを開こうとしたら null */
+async function openRoot(root: string): Promise<OpenedFolder | null> {
+  const count = ++openCount
+  const boards = await findBoards(root)
+  if (count !== openCount) return null
+  knownBoardPaths = new Set(boards.map((board) => board.path))
+  openedRoot = root
+  return { root, boards }
+}
 
 function createWindow(): void {
   // Create the browser window.
@@ -90,11 +103,14 @@ app.whenReady().then(() => {
       ? await dialog.showOpenDialog(window, options)
       : await dialog.showOpenDialog(options)
     if (result.canceled || result.filePaths.length === 0) return null
-    const root = result.filePaths[0]
-    const boards = await findBoards(root)
-    knownBoardPaths = new Set(boards.map((board) => board.path))
-    openedRoot = root
-    return { root, boards }
+    return openRoot(result.filePaths[0])
+  })
+
+  // コマンド（bin/braincanvas）から起動したときに渡されたフォルダを開き、その中の盤面の一覧を返す。
+  // 渡されていなければ null
+  ipcMain.handle('launch-folder', async (): Promise<OpenedFolder | null> => {
+    const root = await readLaunchFolder(process.argv, Boolean(process.defaultApp))
+    return root === null ? null : openRoot(root)
   })
 
   // 開いたフォルダの中を探し直し、盤面の一覧を作り直して返す（外で増えた・消えた盤面を一覧に出す）
@@ -195,11 +211,15 @@ app.whenReady().then(() => {
   })
 })
 
+// コマンドから起動したアプリは、Mac でも窓を閉じたら終わる。起動するたびに別のアプリとして動くため、
+// 残ると Dock に並び続け、コマンドもビルドし直さなくなる
+const launchedWithFolder = launchFolderArg(process.argv, Boolean(process.defaultApp)) !== null
+
 // Quit when all windows are closed, except on macOS. There, it's common
 // for applications and their menu bar to stay active until the user quits
 // explicitly with Cmd + Q.
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') {
+  if (process.platform !== 'darwin' || launchedWithFolder) {
     app.quit()
   }
 })

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { OpenedFolder } from '../board/board-entry'
 import BoardCanvas from './board-canvas/BoardCanvas'
 import BoardList from './board-list/BoardList'
@@ -10,6 +10,13 @@ function App(): React.JSX.Element {
   const [selectedPath, setSelectedPath] = useState<string | null>(null)
   // 新しい盤面を作る画面を出しているか
   const [creating, setCreating] = useState(false)
+
+  // コマンドから起動したときは、渡されたフォルダを開く
+  useEffect(() => {
+    void window.braincanvas.launchFolder().then((opened) => {
+      if (opened !== null) setFolder(opened)
+    })
+  }, [])
 
   const openFolder = async (): Promise<void> => {
     const opened = await window.braincanvas.openFolder()

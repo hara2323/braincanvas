@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# braincanvas [フォルダ]
+# BrainCanvas をこのリポジトリのコードからビルドして起動し、フォルダを開く。
+# フォルダを省略すると、今いるリポジトリの一番上（リポジトリの外なら今いるフォルダ）を開く。
+# アプリが立ち上がったら、ターミナルはすぐ戻る
+set -euo pipefail
+
+usage() {
+  echo "使い方: braincanvas [フォルダ]"
+  echo "  フォルダを省略すると、今いるリポジトリ（リポジトリの外なら今いるフォルダ）を開きます"
+}
+
+case "${1:-}" in
+  -h | --help)
+    usage
+    exit 0
+    ;;
+esac
+if [ $# -gt 1 ]; then
+  usage >&2
+  exit 2
+fi
+
+# ~/.local/bin などのリンクから呼ばれるので、リンクをたどってこのリポジトリを探す
+script=$(readlink -f "${BASH_SOURCE[0]}")
+repo=$(cd "$(dirname "$script")/.." && pwd)
+# 開発用（npm run dev・npm run build）の out/main などとは分けて置く。同時に使っても上書きしない
+out="$repo/out/launcher"
+build_log="$repo/out/launcher-build.log"
+
+target=${1:-$(git rev-parse --show-toplevel 2> /dev/null || pwd)}
+if [ ! -d "$target" ]; then
+  echo "braincanvas: フォルダが見つかりません: $target" >&2
+  exit 1
+fi
+target=$(cd "$target" && pwd)
+
+# コマンドで起動したアプリが動いている間は、ビルドし直さない。
+# ビルドし直すと、動いているアプリが後から読む部品（Mermaid の図の種類ごとのファイルなど）が消えるため
+if pgrep -f "$out" > /dev/null; then
+  echo "braincanvas: 起動中の BrainCanvas があるため、前のビルドのまま開きます"
+else
+  mkdir -p "$repo/out"
+  if ! (cd "$repo" && node_modules/.bin/electron-vite build --outDir "$out") > "$build_log" 2>&1; then
+    cat "$build_log" >&2
+    echo "braincanvas: ビルドに失敗しました" >&2
+    exit 1
+  fi
+  # 入口とアプリの名前。開発用の起動と同じ名前にして、OS ごとのアプリ用の場所を揃える
+  printf '{ "name": "braincanvas", "main": "main/index.js" }\n' > "$out/package.json"
+fi
+
+# ターミナルから切り離して起動する
+electron=$(cd "$repo" && node -p "require('electron')")
+nohup "$electron" "$out" "$target" > /dev/null 2>&1 &
+echo "braincanvas: $target を開きます"

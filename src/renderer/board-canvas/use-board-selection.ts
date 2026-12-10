@@ -23,11 +23,13 @@ interface BoardSelection {
 }
 
 /** 選んでいるもの。ノードは React Flow のノードの selected で持ち、線はここで id を持つ。
- * Esc で選んだものを全部外す（書いている途中の欄の Esc は、その欄が受ける） */
+ * Esc で選んだものを全部外す（書いている途中の欄の Esc は、その欄が受ける）。
+ * active が false の画面（2 画面のうち使っていない方）は Esc を受けない */
 export function useBoardSelection(
   nodes: BoardFlowNode[],
   setNodes: Dispatch<SetStateAction<BoardFlowNode[]>>,
-  lines: Line[]
+  lines: Line[],
+  active: boolean
 ): BoardSelection {
   const [selectedLineIds, setSelectedLineIds] = useState<ReadonlySet<string>>(() => new Set())
   // 空いている所からドラッグして、四角で選んでいる途中か
@@ -45,6 +47,7 @@ export function useBoardSelection(
   )
 
   useEffect(() => {
+    if (!active) return
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key !== 'Escape' || event.isComposing) return
       if (isTyping(event.target)) return
@@ -52,7 +55,7 @@ export function useBoardSelection(
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [selectOnly])
+  }, [active, selectOnly])
 
   // 線の選び方は、React Flow から届く選ぶ・外すの知らせで覚える。
   // 四角で選んでいる途中は、React Flow が片方の端だけ四角に入った線も選ぶので、選ぶ知らせは受けない

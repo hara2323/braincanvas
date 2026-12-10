@@ -7,10 +7,12 @@ import {
   ReactFlowProvider,
   useNodesState,
   useReactFlow,
-  type ResizeParams
+  type ResizeParams,
+  type Viewport
 } from '@xyflow/react'
 import '@xyflow/react/style.css'
 import { BringToFront, LayerArrowDown, LayerArrowUp, SendToBack } from 'lucide-react'
+import { alignNodes, type AlignMode } from '../../board/align-nodes'
 import { changedIds } from '../../board/board-diff'
 import { createId, insertInStack, type BoardEdit, type Geometry } from '../../board/board-edit'
 import { parseBoard } from '../../board/board-file'
@@ -28,6 +30,7 @@ import {
   NEW_CARD_SIZE,
   NEW_FRAME_SIZE,
   isFrameNode,
+  toAlignNode,
   toBoardNode,
   toFlowEdges,
   toFlowNodes,
@@ -86,6 +89,11 @@ function nodeAtDropPoint(clientX: number, clientY: number): string | undefined {
 interface BoardCanvasProps {
   /** 選んだ盤面ファイルのパス。選んでいなければ null */
   boardPath: string | null
+  /** 盤面ごとの、離れたときの画面の位置と拡大（タブを替えて戻ったときに出す）。
+   * 離れるときに書き込む。覚えていない盤面は、全体が見えるように合わせる */
+  viewports?: Map<string, Viewport>
+  /** 使っている画面か。窓全体で受けるキー（⌘Z・Esc・Delete）とコピー・貼り付けは、使っている画面だけが受ける */
+  active?: boolean
 }
 
 /** ノードの色を変えたもの。color が undefined なら色を消す */
@@ -118,8 +126,8 @@ interface LoadedBoard {
   lines: Line[]
 }
 
-// 右のキャンバス。選んだ盤面を読んで、編集できるように並べる
-function BoardCanvas({ boardPath }: BoardCanvasProps): React.JSX.Element {
+// 盤面のキャンバス。選んだ盤面を読んで、編集できるように並べる
+function BoardCanvas({ boardPath, viewports, active = true }: BoardCanvasProps): React.JSX.Element {
   // 読み終えた盤面。パスと一緒に持ち、切り替えの途中で前の盤面が混ざらないようにする
   const [loaded, setLoaded] = useState<LoadedBoard | null>(null)
   const [failedPath, setFailedPath] = useState<string | null>(null)
@@ -149,12 +157,14 @@ function BoardCanvas({ boardPath }: BoardCanvasProps): React.JSX.Element {
 
   return (
     <div className="relative h-full">
-      {/* 盤面ごとに作り直し、全体が見えるように合わせる */}
+      {/* 盤面ごとに作り直し、全体が見えるように合わせる（離れたときの位置を覚えていればそれを出す） */}
       <ReactFlowProvider key={current?.path ?? 'none'}>
         <BoardView
           path={current?.path ?? null}
           initialNodes={current?.nodes ?? []}
           initialLines={current?.lines ?? []}
+          viewports={viewports}
+          active={active}
         />
       </ReactFlowProvider>
       {failedPath !== null && failedPath === boardPath && (
@@ -171,10 +181,18 @@ interface BoardViewProps {
   path: string | null
   initialNodes: BoardFlowNode[]
   initialLines: Line[]
+  viewports?: Map<string, Viewport>
+  active: boolean
 }
 
 // 盤面 1 つ分のキャンバス。足す、書く、つなぐ、動かす、大きさを変えるたびに、すぐファイルに保存する
-function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.JSX.Element {
+function BoardView({
+  path,
+  initialNodes,
+  initialLines,
+  viewports,
+  active
+}: BoardViewProps): React.JSX.Element {
   const [nodes, setNodes, onNodesChange] = useNodesState<BoardFlowNode>(initialNodes)
   const [lines, setLines] = useState<Line[]>(initialLines)
   const {
@@ -187,7 +205,7 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
     onEdgesChange,
     onSelectionStart,
     onSelectionEnd
-  } = useBoardSelection(nodes, setNodes, lines)
+  } = useBoardSelection(nodes, setNodes, lines, active)
   // 外から変わったカード・枠・線は、しばらく光らせる
   const { glowing, glow } = useChangeGlow()
   const shownNodes = useMemo(() => withGlow(nodes, glowing), [nodes, glowing])
@@ -197,10 +215,20 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
   const [editingFrameId, setEditingFrameId] = useState<string | null>(null)
   // 足したばかりで、まだ書き終えていないカード。空のまま書き終えたら消す
   const justAddedId = useRef<string | null>(null)
-  const { screenToFlowPosition, deleteElements, getNodes } = useReactFlow<
+  const { screenToFlowPosition, deleteElements, getNodes, getViewport } = useReactFlow<
     BoardFlowNode,
     LineFlowEdge
   >()
+  // 離れるとき（タブを替える・閉じる）の画面の位置と拡大を覚える。戻ったときはそれを出す。
+  // 覚えた位置は開いたときに 1 回だけ読む（開発用の StrictMode は作った直後に片付けをまねるので、
+  // そのとき覚えた位置で、開いたときの全体表示を止めないように）
+  const [savedViewport] = useState(() => (path === null ? undefined : viewports?.get(path)))
+  useEffect(() => {
+    if (path === null || viewports === undefined) return
+    return () => {
+      viewports.set(path, getViewport())
+    }
+  }, [path, viewports, getViewport])
   const flowRef = useRef<HTMLDivElement>(null)
   useWheelZoom(flowRef)
 
@@ -253,7 +281,13 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
 
   // ⌘Z で取り消し、⇧⌘Z でやり直す。戻したらファイルを読み直して出し直す。
   // 自分の操作の後に外から変わった所は戻さず、しばらく知らせる
-  const { keptExternal } = useUndoRedo({ history, saveEdits, reload, onFail: markSaveFailed })
+  const { keptExternal } = useUndoRedo({
+    active,
+    history,
+    saveEdits,
+    reload,
+    onFail: markSaveFailed
+  })
 
   // 外から来た盤面を出し、今の画面から足されたものと変わったものを光らせる。
   // ノードは React Flow が持つ今の値（直前に動かした位置も入る）を、盤面の形に戻して比べる
@@ -486,6 +520,22 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
     ])
   }
 
+  // 選んでいるカード・枠を揃え、自分の操作として保存する。動いた枠の中のものも一緒に動かす
+  const alignSelection = (mode: AlignMode): void => {
+    const selectedIds = new Set(selectedNodes.map((node) => node.id))
+    const others = nodes.filter((node) => !selectedIds.has(node.id))
+    const moved = alignNodes(selectedNodes.map(toAlignNode), others.map(toAlignNode), mode)
+    if (moved.size === 0) return
+    const withMoved = (node: BoardFlowNode): BoardFlowNode => {
+      const position = moved.get(node.id)
+      return position === undefined ? node : { ...node, position }
+    }
+    setNodes((current) => current.map(withMoved))
+    saveStep(
+      nodes.filter((node) => moved.has(node.id)).map((node) => toGeometryEdit(withMoved(node)))
+    )
+  }
+
   // 選んでいるもの全部を消す。消すと React Flow から onDelete に届く
   const deleteSelection = (): void => {
     void deleteElements({
@@ -499,6 +549,7 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
 
   // ⌘C・⌘X・⌘V。貼る場所に使うため、マウスの位置を覚える
   const pointerTracking = useBoardClipboard({
+    active,
     canPaste: path !== null,
     nodes,
     lines,
@@ -608,8 +659,9 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
                   // 線も持ち上げない（持ち上げると、線がラベルの上に描かれて文字に重なる）
                   elevateNodesOnSelect={false}
                   elevateEdgesOnSelect={false}
-                  // 選んだものは Delete か Backspace で消す（書いている途中の欄では文字を消すだけ）
-                  deleteKeyCode={['Delete', 'Backspace']}
+                  // 選んだものは Delete か Backspace で消す（書いている途中の欄では文字を消すだけ）。
+                  // 使っていない画面では受けない
+                  deleteKeyCode={active ? ['Delete', 'Backspace'] : null}
                   // Shift か ⌘ を押しながらクリックすると、選ぶものに足したり外したりする
                   multiSelectionKeyCode={['Meta', 'Shift']}
                   // 空いている所のドラッグは選ぶ四角（すっかり入ったものを選ぶ）。
@@ -620,7 +672,8 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
                   panOnDrag={[1, 2]}
                   minZoom={MIN_ZOOM}
                   maxZoom={MAX_ZOOM}
-                  fitView
+                  fitView={savedViewport === undefined}
+                  defaultViewport={savedViewport}
                   forceColorMode="light"
                 >
                   <Background />
@@ -632,6 +685,7 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
                       onAddFrame={addFrame}
                       selection={barSelection}
                       onSetLineEnds={setLineEnds}
+                      onAlign={alignSelection}
                       onSetColor={setColor}
                       onDelete={deleteSelection}
                     />

@@ -63,7 +63,7 @@ describe('toggleItalic（⌘I）', () => {
   })
 })
 
-describe('insertLink（⌘K）', () => {
+describe('insertLink（⌘L）', () => {
   it('選んだ文字をリンクの文字にし、URL を書く位置に入力の位置を置く', () => {
     expect(run(insertLink, 'see <docs> now')).toBe('see [docs](|) now')
   })

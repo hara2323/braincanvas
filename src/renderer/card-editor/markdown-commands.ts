@@ -91,7 +91,7 @@ export const toggleBold = toggleMark(BOLD)
 /** 選んだ文字を斜体にする。斜体なら外す（⌘I） */
 export const toggleItalic = toggleMark(ITALIC)
 
-/** 選んだ文字をリンクの文字にし、URL を書く位置に入力の位置を置く（⌘K）。
+/** 選んだ文字をリンクの文字にし、URL を書く位置に入力の位置を置く（⌘L）。
  * 何も選んでいなければ `[]()` を入れ、リンクの文字を書く位置に入力の位置を置く */
 export const insertLink: StateCommand = ({ state, dispatch }) => {
   const spec = state.changeByRange((range) => {
@@ -108,9 +108,10 @@ export const insertLink: StateCommand = ({ state, dispatch }) => {
   return true
 }
 
-/** ⌘B・⌘I・⌘K（Windows・Linux では Ctrl）。CodeMirror の既定のキー（⌘I は外側の構文を選ぶ）より先に並べる */
+/** ⌘B・⌘I・⌘L（Windows・Linux では Ctrl）。CodeMirror の既定のキー
+ * （⌘I は外側の構文を選ぶ、⌘L は行を選ぶ）より先に並べる */
 export const markdownFormatKeymap: readonly KeyBinding[] = [
   { key: 'Mod-b', run: toggleBold },
   { key: 'Mod-i', run: toggleItalic },
-  { key: 'Mod-k', run: insertLink }
+  { key: 'Mod-l', run: insertLink }
 ]

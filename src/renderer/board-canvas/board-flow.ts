@@ -29,6 +29,18 @@ export function withSelection(nodes: BoardFlowNode[], ids: ReadonlySet<string>):
   })
 }
 
+/** 外から変わって光らせているノードと線に付ける印（main.css で光らせる） */
+export const CHANGED_CLASS = 'is-changed'
+
+/** ids のノードか線に、光らせる印を付けた並び。印の要らないものは、同じものをそのまま返す */
+export function withGlow<T extends { id: string; className?: string }>(
+  items: T[],
+  ids: ReadonlySet<string>
+): T[] {
+  if (ids.size === 0) return items
+  return items.map((item) => (ids.has(item.id) ? { ...item, className: CHANGED_CLASS } : item))
+}
+
 /** ノードが枠か（重なりの順の決まりで、枠とカードを分けるのに使う） */
 export function isFrameNode(node: BoardFlowNode): boolean {
   return node.type === 'frame'

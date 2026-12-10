@@ -22,11 +22,10 @@ function readBoardText(text: string | null): Board | null {
 }
 
 /** 外から（Claude などが）盤面ファイルを書き換えたら、すぐ画面に出す（showBoard）。
- * ドラッグや大きさの変更の途中なら、終えてから出す。終えたときの保存の後に、ファイルを読み直して出す（reload） */
+ * ドラッグや大きさの変更の途中なら、終えてから出す。終えたときの保存の後に、ファイルを読み直して出す */
 export function useExternalChanges(
   path: string | null,
-  showBoard: (board: Board) => void,
-  reload: () => Promise<void>
+  showBoard: (board: Board) => void
 ): ExternalChanges {
   const [unreadable, setUnreadable] = useState(false)
   const interacting = useRef(false)
@@ -53,12 +52,14 @@ export function useExternalChanges(
     return window.braincanvas.watchBoard(path, (text) => onChange(text))
   }, [path])
 
-  const reloadHeld = useEffectEvent(() => {
-    reload().catch(() => setUnreadable(true))
-  })
+  // 待っていた変更は、届いたときと同じ扱いで出す（読み直す間にまたドラッグを始めたら、また待つ）
   useEffect(() => {
-    if (reloadRequests > 0) reloadHeld()
-  }, [reloadRequests])
+    if (reloadRequests === 0 || path === null) return
+    window.braincanvas.readBoard(path).then(
+      (text) => onChange(text),
+      () => setUnreadable(true)
+    )
+  }, [reloadRequests, path])
 
   const startInteraction = useCallback(() => {
     interacting.current = true

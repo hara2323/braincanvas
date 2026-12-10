@@ -11,6 +11,7 @@ import {
 } from '@xyflow/react'
 import '@xyflow/react/style.css'
 import { BringToFront, LayerArrowDown, LayerArrowUp, SendToBack } from 'lucide-react'
+import { changedIds } from '../../board/board-diff'
 import { createId, insertInStack, type BoardEdit } from '../../board/board-edit'
 import { parseBoard } from '../../board/board-file'
 import type { Board, CanvasColor, Line, LineEnd } from '../../board/board-model'
@@ -25,9 +26,11 @@ import LineEdge, { type LineFlowEdge } from '../board-elements/LineEdge'
 import {
   FRAME_Z_INDEX,
   isFrameNode,
+  toBoardNode,
   toFlowEdges,
   toFlowNodes,
   toGeometryEdit,
+  withGlow,
   type BoardFlowNode
 } from './board-flow'
 import { CardEditingContext } from '../board-elements/card-editing'
@@ -37,6 +40,7 @@ import { LineEditingContext } from '../board-elements/line-editing'
 import { useBoardClipboard } from './use-board-clipboard'
 import { useBoardSaving } from './use-board-saving'
 import { useBoardSelection } from './use-board-selection'
+import { useChangeGlow } from './use-change-glow'
 import { useFrameDrag } from './use-frame-drag'
 import { useNodeOrderMenu } from './use-node-order-menu'
 import { useExternalChanges } from './use-external-changes'
@@ -177,10 +181,13 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
     onSelectionStart,
     onSelectionEnd
   } = useBoardSelection(nodes, setNodes, lines)
+  // 外から変わったカード・枠・線は、しばらく光らせる
+  const { glowing, glow } = useChangeGlow()
+  const shownNodes = useMemo(() => withGlow(nodes, glowing), [nodes, glowing])
   // 線は、ノードの今の位置から引き直す
   const edges = useMemo(
-    () => toFlowEdges(lines, nodes, selectedLineIds),
-    [lines, nodes, selectedLineIds]
+    () => withGlow(toFlowEdges(lines, nodes, selectedLineIds), glowing),
+    [lines, nodes, selectedLineIds, glowing]
   )
   // 書いている途中のカード、ラベルを書いている途中の線、名前を書いている途中の枠
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -188,7 +195,10 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
   const [editingFrameId, setEditingFrameId] = useState<string | null>(null)
   // 足したばかりで、まだ書き終えていないカード。空のまま書き終えたら消す
   const justAddedId = useRef<string | null>(null)
-  const { screenToFlowPosition, deleteElements } = useReactFlow<BoardFlowNode, LineFlowEdge>()
+  const { screenToFlowPosition, deleteElements, getNodes } = useReactFlow<
+    BoardFlowNode,
+    LineFlowEdge
+  >()
   const flowRef = useRef<HTMLDivElement>(null)
   useWheelZoom(flowRef)
 
@@ -218,11 +228,17 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
   // ⌘Z で取り消し、⇧⌘Z でやり直す。戻したらファイルを読み直して出し直す
   useUndoRedo({ history, save, reload, onFail: markSaveFailed })
 
+  // 外から来た盤面を出し、今の画面から足されたものと変わったものを光らせる。
+  // ノードは React Flow が持つ今の値（直前に動かした位置も入る）を、盤面の形に戻して比べる
+  const showExternalBoard = (board: Board): void => {
+    glow(changedIds({ nodes: getNodes().map(toBoardNode), edges: lines }, board))
+    showBoard(board)
+  }
+
   // 外から（Claude などが）書き換えたら、すぐ画面に出す。ドラッグや大きさの変更の途中なら、終えてから出す
   const { unreadable, startInteraction, endInteraction } = useExternalChanges(
     path,
-    showBoard,
-    reload
+    showExternalBoard
   )
 
   // ノードの大きさを変え終えたら、位置と大きさを保存する
@@ -499,7 +515,7 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
                   ref={flowRef}
                   onMouseMove={pointerTracking.onMouseMove}
                   onMouseLeave={pointerTracking.onMouseLeave}
-                  nodes={nodes}
+                  nodes={shownNodes}
                   edges={edges}
                   onNodesChange={onNodesChange}
                   onEdgesChange={onEdgesChange}

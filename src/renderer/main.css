@@ -141,3 +141,25 @@
 .react-flow__node:hover .react-flow__handle {
   @apply opacity-100;
 }
+
+/* 外から変わったカード・枠・線を光らせる（琥珀色）。光り始めはすぐ、印が外れたら 1 秒かけて戻す。
+   光らせておく長さは use-change-glow.ts の GLOW_MS */
+.react-flow__node > :is(.card-markdown, .frame-body) {
+  transition: box-shadow 1s ease-out;
+}
+.react-flow__node.is-changed > :is(.card-markdown, .frame-body) {
+  box-shadow:
+    0 0 0 3px rgb(245 158 11 / 0.9),
+    0 0 18px 6px rgb(245 158 11 / 0.45);
+  transition: none;
+}
+.react-flow__edge .line-glow {
+  stroke: rgb(245 158 11);
+  stroke-opacity: 0;
+  pointer-events: none;
+  transition: stroke-opacity 1s ease-out;
+}
+.react-flow__edge.is-changed .line-glow {
+  stroke-opacity: 0.55;
+  transition: none;
+}

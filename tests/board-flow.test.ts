@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { withSelection, type BoardFlowNode } from '../src/renderer/board-canvas/board-flow'
+import {
+  CHANGED_CLASS,
+  withGlow,
+  withSelection,
+  type BoardFlowNode
+} from '../src/renderer/board-canvas/board-flow'
 
 const card = (id: string, selected?: boolean): BoardFlowNode => ({
   id,
@@ -27,5 +32,19 @@ describe('withSelection', () => {
   it('ids が空なら全部外す', () => {
     const result = withSelection([card('a', true), card('b', true)], new Set())
     expect(result.some((node) => node.selected === true)).toBe(false)
+  })
+})
+
+describe('withGlow', () => {
+  it('ids のものだけに光らせる印を付け、ほかは同じものをそのまま返す', () => {
+    const nodes = [card('a'), card('b')]
+    const result = withGlow(nodes, new Set(['b']))
+    expect(result[0]).toBe(nodes[0])
+    expect(result[1]).toEqual({ ...nodes[1], className: CHANGED_CLASS })
+  })
+
+  it('ids が空なら同じ並びを返す', () => {
+    const nodes = [card('a')]
+    expect(withGlow(nodes, new Set())).toBe(nodes)
   })
 })

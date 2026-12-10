@@ -8,6 +8,7 @@ declare global {
       openFolder(): Promise<OpenedFolder | null>
       readBoard(path: string): Promise<string>
       editBoard(path: string, edits: BoardEdit[]): Promise<BoardEdit[]>
+      watchBoard(path: string, onChange: (text: string | null) => void): () => void
       chooseBoardFolder(current: string): Promise<ChosenFolder | null>
       createBoard(folder: string, name: string): Promise<CreatedBoard>
     }

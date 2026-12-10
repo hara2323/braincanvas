@@ -1,5 +1,5 @@
 import { app, shell, BrowserWindow, dialog, ipcMain } from 'electron'
-import { readFile, rm } from 'node:fs/promises'
+import { rm } from 'node:fs/promises'
 import { join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
@@ -7,12 +7,14 @@ import type { ChosenFolder, CreatedBoard, OpenedFolder } from '../board/board-en
 import { toBoardEdits, type BoardEdit } from '../board/board-edit'
 import { createBoardFile, toBoardFolder } from './board-creator'
 import { findBoards } from './board-search'
-import { editBoardFile } from './board-writer'
+import { BoardSync } from './board-sync'
 
 // 今開いているフォルダで見つけた盤面。画面から読めるのはここにある盤面だけ
 let knownBoardPaths = new Set<string>()
 // 開いたフォルダ。盤面はこの中にだけ作る
 let openedRoot: string | null = null
+// 盤面ファイルの読み書きと見張り。外から変わったら画面に中身を送る
+const boardSync = new BoardSync()
 
 function createWindow(): void {
   // Create the browser window.
@@ -32,6 +34,9 @@ function createWindow(): void {
   mainWindow.on('ready-to-show', () => {
     mainWindow.show()
   })
+
+  // 窓を閉じたら、盤面の見張りをやめる（Mac では窓を閉じてもアプリは残る）
+  mainWindow.on('closed', () => boardSync.unwatchAll())
 
   // カードのリンクは新しい窓として来る。窓は開かず、http と https だけを外のブラウザで開く
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -140,7 +145,7 @@ app.whenReady().then(() => {
     if (typeof path !== 'string' || !knownBoardPaths.has(path)) {
       throw new Error('一覧にない盤面は読めない')
     }
-    return readFile(path, 'utf8')
+    return boardSync.read(path)
   })
 
   // 一覧にある盤面ファイルに、画面での編集を書き込み、それを元に戻す編集（取り消し用）を返す
@@ -150,9 +155,25 @@ app.whenReady().then(() => {
       if (typeof path !== 'string' || !knownBoardPaths.has(path)) {
         throw new Error('一覧にない盤面には書けない')
       }
-      return editBoardFile(path, toBoardEdits(edits))
+      return boardSync.edit(path, toBoardEdits(edits))
     }
   )
+
+  // 一覧にある盤面ファイルを見張る。外から変わったら、頼んだ画面に 'board-changed' で中身（読めなければ null）を送る
+  ipcMain.handle('watch-board', (event, path: unknown): void => {
+    if (typeof path !== 'string' || !knownBoardPaths.has(path)) {
+      throw new Error('一覧にない盤面は見張れない')
+    }
+    const sender = event.sender
+    boardSync.watch(path, (text) => {
+      if (!sender.isDestroyed()) sender.send('board-changed', path, text)
+    })
+  })
+
+  // 盤面ファイルの見張りをやめる
+  ipcMain.handle('unwatch-board', (_event, path: unknown): void => {
+    if (typeof path === 'string') boardSync.unwatch(path)
+  })
 
   createWindow()
 

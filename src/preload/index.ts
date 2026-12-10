@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import type { BoardEdit } from '../board/board-edit'
 import type { ChosenFolder, CreatedBoard, OpenedFolder } from '../board/board-entry'
 
@@ -11,6 +11,19 @@ const api = {
   /** 一覧にある盤面ファイルに、画面での編集を書き込み、それを元に戻す編集（取り消し用）を返す */
   editBoard: (path: string, edits: BoardEdit[]): Promise<BoardEdit[]> =>
     ipcRenderer.invoke('edit-board', path, edits),
+  /** 一覧にある盤面ファイルを見張る。外から変わったら onChange に中身（読めなければ null）を渡す。
+   * 返す関数を呼ぶと見張りをやめる */
+  watchBoard: (path: string, onChange: (text: string | null) => void): (() => void) => {
+    const listener = (_event: IpcRendererEvent, changedPath: string, text: string | null): void => {
+      if (changedPath === path) onChange(text)
+    }
+    ipcRenderer.on('board-changed', listener)
+    void ipcRenderer.invoke('watch-board', path)
+    return () => {
+      ipcRenderer.removeListener('board-changed', listener)
+      void ipcRenderer.invoke('unwatch-board', path)
+    }
+  },
   /** 盤面を置くフォルダを選ぶ画面を出す。current（開いたフォルダからの相対パス）から始める。やめたら null */
   chooseBoardFolder: (current: string): Promise<ChosenFolder | null> =>
     ipcRenderer.invoke('choose-board-folder', current),

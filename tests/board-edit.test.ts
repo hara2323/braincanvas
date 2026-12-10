@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { applyBoardEdits, createId, toBoardEdits } from '../src/board/board-edit'
+import {
+  applyBoardEdits,
+  createId,
+  moveInStack,
+  toBoardEdits,
+  type StackMove
+} from '../src/board/board-edit'
 
 describe('applyBoardEdits', () => {
   it('位置と大きさだけを整数で書き換え、扱わないノードや項目と書き方は残す', () => {
@@ -182,7 +188,157 @@ describe('applyBoardEdits', () => {
   })
 })
 
+describe('moveInStack', () => {
+  // 名前が F で始まるものを枠とする
+  const items = ['F1', 'F2', 'C1', 'C2', 'C3']
+  // overlapping は重なっている 2 つの組
+  const move = (
+    ids: string[],
+    to: StackMove,
+    from = items,
+    overlapping: string[][] = []
+  ): string[] =>
+    moveInStack(
+      from,
+      (item) => ids.includes(item),
+      to,
+      (item) => item.startsWith('F'),
+      (a, b) => overlapping.some((pair) => pair.includes(a) && pair.includes(b))
+    )
+
+  it('カードの一番上は並びの末尾、一番下は最初のカードのすぐ前', () => {
+    expect(move(['C1'], 'front')).toEqual(['F1', 'F2', 'C2', 'C3', 'C1'])
+    expect(move(['C3'], 'back')).toEqual(['F1', 'F2', 'C3', 'C1', 'C2'])
+  })
+
+  it('枠の一番上は最後の枠のすぐ後、一番下は並びの先頭', () => {
+    expect(move(['F1'], 'front')).toEqual(['F2', 'F1', 'C1', 'C2', 'C3'])
+    expect(move(['F2'], 'back')).toEqual(['F2', 'F1', 'C1', 'C2', 'C3'])
+  })
+
+  it('まとめて移しても、移すものどうしの順は変えない。枠とカードはそれぞれの中で移す', () => {
+    expect(move(['C1', 'C3'], 'front')).toEqual(['F1', 'F2', 'C2', 'C1', 'C3'])
+    expect(move(['C3', 'F2', 'C2'], 'back')).toEqual(['F2', 'F1', 'C2', 'C3', 'C1'])
+  })
+
+  it('枠とカードが混ざった並びでも、枠は最後の枠のすぐ後、カードは最初のカードのすぐ前に入る', () => {
+    expect(move(['F9'], 'front', ['C1', 'F1', 'F9', 'C2'])).toEqual(['C1', 'F1', 'F9', 'C2'])
+    expect(move(['C2'], 'back', ['F1', 'C1', 'F2', 'C2'])).toEqual(['F1', 'C2', 'C1', 'F2'])
+  })
+
+  it('1 つ上げ下げは、重なっているもののうち一番近いもののすぐ上かすぐ下に移す。重ならないものは越える', () => {
+    const overlapping = [['C1', 'C3']]
+    expect(move(['C1'], 'forward', items, overlapping)).toEqual(['F1', 'F2', 'C2', 'C3', 'C1'])
+    expect(move(['C3'], 'backward', items, overlapping)).toEqual(['F1', 'F2', 'C3', 'C1', 'C2'])
+    const twoAbove = [
+      ['C1', 'C2'],
+      ['C1', 'C3']
+    ]
+    expect(move(['C1'], 'forward', items, twoAbove)).toEqual(['F1', 'F2', 'C2', 'C1', 'C3'])
+  })
+
+  it('重なっているものがその向きになければ動かさない', () => {
+    expect(move(['C2'], 'forward', items, [['C1', 'C3']])).toEqual(items)
+    expect(move(['C1'], 'backward', items, [['C1', 'C3']])).toEqual(items)
+  })
+
+  it('1 つ上げ下げで数えるのは同じ種類だけ。枠とカードが重なっていても越えない', () => {
+    const overlapping = [
+      ['F1', 'F2'],
+      ['F1', 'C1'],
+      ['C1', 'F2']
+    ]
+    expect(move(['F1'], 'forward', items, overlapping)).toEqual(['F2', 'F1', 'C1', 'C2', 'C3'])
+    expect(move(['C1'], 'backward', items, overlapping)).toEqual(items)
+  })
+
+  it('まとめて 1 つ上げ下げしても、重なっている選んだものどうしの順は変えない', () => {
+    // C1 と C2 を選び、どちらも C3 と重なる
+    const allOverlap = [
+      ['C1', 'C2'],
+      ['C1', 'C3'],
+      ['C2', 'C3']
+    ]
+    expect(move(['C1', 'C2'], 'forward', items, allOverlap)).toEqual(['F1', 'F2', 'C3', 'C1', 'C2'])
+    // C1 は C2 と C3 に重なり、C2 は C3 に重ならない。C2 は動かず、C1 は C2 を越えられない
+    const blocked = [
+      ['C1', 'C2'],
+      ['C1', 'C3']
+    ]
+    expect(move(['C1', 'C2'], 'forward', items, blocked)).toEqual(items)
+    // C1 は C3 にだけ重なる。重ならない C2 は越えて、C3 のすぐ上に出る
+    expect(move(['C1', 'C2'], 'forward', items, [['C1', 'C3']])).toEqual([
+      'F1',
+      'F2',
+      'C2',
+      'C3',
+      'C1'
+    ])
+    expect(move(['C2', 'C3'], 'backward', items, allOverlap)).toEqual([
+      'F1',
+      'F2',
+      'C2',
+      'C3',
+      'C1'
+    ])
+  })
+})
+
+describe('applyBoardEdits の move-nodes', () => {
+  it('ファイルの nodes の並びを移し、枠でない種類（file など）はカードと同じに扱う', () => {
+    const source = JSON.stringify({
+      nodes: [
+        { id: 'g', type: 'group' },
+        { id: 'a', type: 'text', text: 'A' },
+        { id: 'f', type: 'file', file: 'notes.md' },
+        { id: 'h', type: 'group' }
+      ]
+    })
+    const result = applyBoardEdits(source, [
+      { type: 'move-nodes', ids: ['f'], to: 'back' },
+      { type: 'move-nodes', ids: ['g'], to: 'front' }
+    ])
+    // f は最初のカード a のすぐ前、g は最後の枠 h のすぐ後に入る
+    expect(JSON.parse(result).nodes.map((node: { id: string }) => node.id)).toEqual([
+      'f',
+      'a',
+      'h',
+      'g'
+    ])
+  })
+
+  it('1 つ上げ下げは、ファイルの位置と大きさで重なりを見る。辺が触れているだけなら重ならない', () => {
+    const card = (id: string, x: number): object => ({
+      id,
+      type: 'text',
+      text: id,
+      x,
+      y: 0,
+      width: 100,
+      height: 100
+    })
+    const source = JSON.stringify({
+      // a と c は重なり、b は a の右の辺に触れているだけ。d は位置がない
+      nodes: [card('a', 0), card('b', 100), card('c', 50), { id: 'd', type: 'text', text: 'd' }]
+    })
+    const ids = (edits: Parameters<typeof applyBoardEdits>[1]): string[] =>
+      JSON.parse(applyBoardEdits(source, edits)).nodes.map((node: { id: string }) => node.id)
+    expect(ids([{ type: 'move-nodes', ids: ['a'], to: 'forward' }])).toEqual(['b', 'c', 'a', 'd'])
+    expect(ids([{ type: 'move-nodes', ids: ['b'], to: 'backward' }])).toEqual(['a', 'b', 'c', 'd'])
+    expect(ids([{ type: 'move-nodes', ids: ['d'], to: 'backward' }])).toEqual(['a', 'b', 'c', 'd'])
+  })
+})
+
 describe('toBoardEdits', () => {
+  it('重なりの順の移し先は、front・forward・backward・back だけを受け取る', () => {
+    for (const to of ['front', 'forward', 'backward', 'back']) {
+      expect(toBoardEdits([{ type: 'move-nodes', ids: ['a'], to }])).toEqual([
+        { type: 'move-nodes', ids: ['a'], to }
+      ])
+    }
+    expect(() => toBoardEdits([{ type: 'move-nodes', ids: ['a'], to: 'top' }])).toThrow()
+  })
+
   it('色はプリセットか #RRGGBB か null だけを受け取る', () => {
     expect(toBoardEdits([{ type: 'set-node-color', id: 'a', color: '6' }])).toEqual([
       { type: 'set-node-color', id: 'a', color: '6' }

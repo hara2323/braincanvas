@@ -59,6 +59,14 @@ export interface SetLineColorEdit {
   color: CanvasColor | null
 }
 
+/** 重なりの順で、ノードを一番上（front）、1 つ上（forward）、1 つ下（backward）、一番下（back）に移す。
+ * 移し方は moveInStack。1 つ上げ下げするときは、ファイルの位置と大きさで重なりを見る */
+export interface MoveNodesEdit {
+  type: 'move-nodes'
+  ids: string[]
+  to: StackMove
+}
+
 /** カードの中身（Markdown）を変える */
 export interface SetTextEdit {
   type: 'set-text'
@@ -109,12 +117,96 @@ export type BoardEdit =
   | SetFrameLabelEdit
   | SetNodeColorEdit
   | SetLineColorEdit
+  | MoveNodesEdit
   | SetTextEdit
   | RemoveNodeEdit
   | AddLineEdit
   | RemoveLineEdit
   | SetLineEndsEdit
   | SetLineLabelEdit
+
+export type StackMove = 'front' | 'forward' | 'backward' | 'back'
+
+const STACK_MOVES: readonly unknown[] = [
+  'front',
+  'forward',
+  'backward',
+  'back'
+] satisfies StackMove[]
+
+/** 重なりの順（並び。後ろほど上に出る）で、moving のノードを移した並びを返す。
+ * 枠は枠どうし、カード（枠でないもの）はカードどうしの中で移す。
+ * 一番上（front）・一番下（back）：移すものどうしの順は変えない。枠の一番上は最後の枠のすぐ後、
+ * カードの一番下は最初のカードのすぐ前にする。こうすると、仕様どおり並びの順に重ねるアプリでも、枠がカードを隠さない。
+ * 1 つ上（forward）・1 つ下（backward）：同じ種類で重なっているもの（overlaps）のうち、
+ * 一番近いもののすぐ上かすぐ下に移す。重なっているものがなければ動かさない */
+export function moveInStack<T>(
+  items: readonly T[],
+  moving: (item: T) => boolean,
+  to: StackMove,
+  isFrame: (item: T) => boolean,
+  overlaps: (a: T, b: T) => boolean
+): T[] {
+  if (to === 'forward' || to === 'backward') {
+    return stepInStack(items, moving, to === 'forward', isFrame, overlaps)
+  }
+  const result = items.filter((item) => !moving(item))
+  const frames = items.filter((item) => moving(item) && isFrame(item))
+  const cards = items.filter((item) => moving(item) && !isFrame(item))
+  const frameIndex = to === 'front' ? result.findLastIndex(isFrame) + 1 : 0
+  result.splice(frameIndex, 0, ...frames)
+  const firstCard = result.findIndex((item) => !isFrame(item))
+  const cardIndex = to === 'front' || firstCard === -1 ? result.length : firstCard
+  result.splice(cardIndex, 0, ...cards)
+  return result
+}
+
+/** moveInStack の 1 つ上げ下げ。上げるときは上のものから、下げるときは下のものから 1 つずつ移す。
+ * 先に移した選んだもののうち、重なっているものは越えないので、選んだものどうしの重なりの順は変わらない */
+function stepInStack<T>(
+  items: readonly T[],
+  moving: (item: T) => boolean,
+  up: boolean,
+  isFrame: (item: T) => boolean,
+  overlaps: (a: T, b: T) => boolean
+): T[] {
+  // 同じ値が並びに 2 つあっても位置で見分けられるよう、包んで扱う
+  const result = items.map((item) => ({ item, moving: moving(item), frame: isFrame(item) }))
+  for (const frame of [true, false]) {
+    const selected = result.filter((entry) => entry.moving && entry.frame === frame)
+    if (up) selected.reverse()
+    const placed: typeof result = []
+    for (const entry of selected) {
+      const from = result.indexOf(entry)
+      result.splice(from, 1)
+      const passes = (other: (typeof result)[number]): boolean =>
+        !other.moving && other.frame === frame && overlaps(entry.item, other.item)
+      // 重なっているものがなければ元の位置に戻す
+      let to = from
+      if (up) {
+        const next = result.findIndex((other, index) => index >= from && passes(other))
+        if (next !== -1) to = next + 1
+      } else {
+        const next = result.findLastIndex((other, index) => index < from && passes(other))
+        if (next !== -1) to = next
+      }
+      const blockers = placed
+        .filter((other) => overlaps(entry.item, other.item))
+        .map((other) => result.indexOf(other))
+      if (blockers.length > 0) {
+        to = up ? Math.min(to, ...blockers) : Math.max(to, Math.max(...blockers) + 1)
+      }
+      result.splice(to, 0, entry)
+      placed.push(entry)
+    }
+  }
+  return result.map((entry) => entry.item)
+}
+
+/** 2 つの四角が重なっているか。辺が触れているだけなら重ならない */
+export function boxesOverlap(a: Geometry, b: Geometry): boolean {
+  return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+}
 
 // 線の端の形の既定（JSON Canvas）。既定と同じ値は書かずに項目を消す
 const DEFAULT_FROM_END: LineEnd = 'none'
@@ -182,6 +274,25 @@ export function applyBoardEdits(source: string, edits: BoardEdit[]): string {
         if (line !== undefined) setOrDelete(line, 'color', edit.color ?? undefined)
         break
       }
+      case 'move-nodes': {
+        if (!Array.isArray(json.nodes)) break
+        const ids = new Set(edit.ids)
+        // 位置か大きさが数でないノードは、どれとも重ならないとみなす
+        const boxOf = (node: unknown): Geometry | undefined =>
+          isObject(node) && hasGeometry(node) ? pickGeometry(node) : undefined
+        json.nodes = moveInStack(
+          json.nodes,
+          (node) => isObject(node) && typeof node.id === 'string' && ids.has(node.id),
+          edit.to,
+          (node) => isObject(node) && node.type === 'group',
+          (a, b) => {
+            const boxA = boxOf(a)
+            const boxB = boxOf(b)
+            return boxA !== undefined && boxB !== undefined && boxesOverlap(boxA, boxB)
+          }
+        )
+        break
+      }
       case 'set-text': {
         // カード以外や、見つからないノードへの編集は捨てる
         const node = findNode(edit.id)
@@ -239,6 +350,15 @@ export function applyBoardEdits(source: string, edits: BoardEdit[]): string {
 export function toBoardEdits(value: unknown): BoardEdit[] {
   if (!Array.isArray(value)) throw new Error('編集が配列ではない')
   return value.map((item): BoardEdit => {
+    if (
+      isObject(item) &&
+      item.type === 'move-nodes' &&
+      Array.isArray(item.ids) &&
+      item.ids.every((id) => typeof id === 'string') &&
+      STACK_MOVES.includes(item.to)
+    ) {
+      return { type: 'move-nodes', ids: item.ids as string[], to: item.to as StackMove }
+    }
     if (isObject(item) && typeof item.id === 'string') {
       const { id } = item
       if (item.type === 'set-geometry' && hasGeometry(item)) {
@@ -291,7 +411,7 @@ export function createId(usedIds: ReadonlySet<string>): string {
   }
 }
 
-interface Geometry {
+export interface Geometry {
   x: number
   y: number
   width: number

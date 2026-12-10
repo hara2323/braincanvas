@@ -12,7 +12,14 @@ import {
   type XYPosition
 } from '@xyflow/react'
 import '@xyflow/react/style.css'
-import { createId, type BoardEdit } from '../../../board/board-edit'
+import { BringToFront, LayerArrowDown, LayerArrowUp, SendToBack } from 'lucide-react'
+import {
+  boxesOverlap,
+  createId,
+  moveInStack,
+  type BoardEdit,
+  type StackMove
+} from '../../../board/board-edit'
 import { parseBoard } from '../../../board/board-file'
 import type { CanvasColor, Line, LineEnd } from '../../../board/board-model'
 import BottomBar, { type BarSelection } from './BottomBar'
@@ -32,6 +39,12 @@ import { FrameEditingContext } from './frame-editing'
 import { SaveGeometryContext } from './geometry-save'
 import { LineEditingContext } from './line-editing'
 import { isMouseWheel } from './scroll-device'
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger
+} from './ui/ContextMenu'
 
 const nodeTypes = { card: CardNode, frame: FrameNode }
 const edgeTypes = { line: LineEdge }
@@ -165,6 +178,9 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
   const frameDrag = useRef<FrameDrag | null>(null)
   // 空いている所からドラッグして、四角で選んでいる途中か
   const boxSelecting = useRef(false)
+  // 右クリックのメニューを当てるノード。右クリックしたときに覚え（pending）、メニューが開いたら移す
+  const pendingMenuIds = useRef<string[]>([])
+  const [menuNodeIds, setMenuNodeIds] = useState<string[]>([])
   // 足したばかりで、まだ書き終えていないカード。空のまま書き終えたら消す
   const justAddedId = useRef<string | null>(null)
   const { screenToFlowPosition, deleteElements, getViewport, setViewport } = useReactFlow<
@@ -477,6 +493,44 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
     })
   }
 
+  // 重なりの順で、ノードを一番上・1 つ上・1 つ下・一番下に移す（枠は枠どうし、カードはカードどうしの中で）
+  const moveNodes = (ids: string[], to: StackMove): void => {
+    const moving = new Set(ids)
+    const boxOf = (node: BoardFlowNode): Parameters<typeof boxesOverlap>[0] => ({
+      ...node.position,
+      width: node.width ?? 0,
+      height: node.height ?? 0
+    })
+    setNodes((current) =>
+      moveInStack(
+        current,
+        (node) => moving.has(node.id),
+        to,
+        (node) => node.type === 'frame',
+        (a, b) => boxesOverlap(boxOf(a), boxOf(b))
+      )
+    )
+    save([{ type: 'move-nodes', ids, to }])
+  }
+
+  // カードか枠を右クリックしたら、メニューを当てるノードを覚える。選んでいるものを右クリックしたら選んでいるもの全部、
+  // 選んでいないものを右クリックしたら、それだけを選んで当てる
+  const onNodeContextMenu = (node: BoardFlowNode): void => {
+    if (node.selected === true) {
+      pendingMenuIds.current = selectedNodes.map((selected) => selected.id)
+      return
+    }
+    setNodes((current) =>
+      current.map((other) =>
+        other.selected !== (other.id === node.id)
+          ? { ...other, selected: other.id === node.id }
+          : other
+      )
+    )
+    setSelectedLineIds(new Set())
+    pendingMenuIds.current = [node.id]
+  }
+
   // ノードや線が消えたら、ファイルからも消す。枠を消しても中のノードは残す。
   // 消したノードにつながる線は、ノードと一緒に消える
   const onDelete = ({
@@ -504,107 +558,146 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
       <CardEditingContext value={cardEditing}>
         <LineEditingContext value={lineEditing}>
           <FrameEditingContext value={frameEditing}>
-            <ReactFlow
-              ref={flowRef}
-              nodes={nodes}
-              edges={edges}
-              onNodesChange={onNodesChange}
-              onEdgesChange={onEdgesChange}
-              // 枠を動かすときは、中にすっかり入っているノードも一緒に動かす
-              onNodeDragStart={(_event, _node, dragged) => startFrameDrag(dragged)}
-              onNodeDrag={(_event, _node, dragged) => moveFrameMembers(dragged)}
-              onNodeDragStop={(_event, _node, dragged) => finishDrag(dragged)}
-              // 四角で選んだあとは、選んだもの全体を囲む四角をつまんで動かす。ノードを動かすときと同じに扱う
-              onSelectionDragStart={(_event, dragged) => startFrameDrag(dragged)}
-              onSelectionDrag={(_event, dragged) => moveFrameMembers(dragged)}
-              onSelectionDragStop={(_event, dragged) => finishDrag(dragged)}
-              // 四角で選び終えたら、両端とも選んだノードにある線を選ぶ
-              onSelectionStart={() => {
-                boxSelecting.current = true
-              }}
-              onSelectionEnd={() => {
-                boxSelecting.current = false
-                const selected = new Set(selectedNodes.map((node) => node.id))
-                setSelectedLineIds(
-                  new Set(
-                    lines
-                      .filter((line) => selected.has(line.fromNode) && selected.has(line.toNode))
-                      .map((line) => line.id)
-                  )
-                )
-              }}
-              onDelete={onDelete}
-              // カードをダブルクリックすると書き始める。枠の名前の上なら名前を書き始め、
-              // 枠の中の空いている所なら、そこにカードを足す
-              onNodeDoubleClick={(event, node) => {
-                if (node.type === 'card') {
-                  setEditingId(node.id)
+            {/* 右クリックのメニュー。カードか枠の上で右クリックしたときだけ開く（線や空いている所では開かない） */}
+            <ContextMenu
+              onOpenChange={(open, details) => {
+                if (!open) return
+                const ids = pendingMenuIds.current
+                pendingMenuIds.current = []
+                if (ids.length === 0) {
+                  details.cancel()
                   return
                 }
-                if (!(event.target instanceof Element)) return
-                if (event.target.closest(`.${FRAME_LABEL_CLASS}`) !== null) {
-                  setEditingFrameId(node.id)
-                } else if (event.target.closest(`.${FRAME_BODY_CLASS}`) !== null) {
-                  addCard(event.clientX, event.clientY)
-                }
+                setMenuNodeIds(ids)
               }}
-              // 空いている所をダブルクリックすると、そこにカードを足す（拡大はしない）
-              zoomOnDoubleClick={false}
-              onDoubleClick={(event) => {
-                if (
-                  event.target instanceof Element &&
-                  event.target.classList.contains('react-flow__pane')
-                ) {
-                  addCard(event.clientX, event.clientY)
-                }
-              }}
-              // 線をダブルクリックするとラベルを書き始める
-              onEdgeDoubleClick={(_event, edge) => setEditingLineId(edge.id)}
-              // 口から引き出した線を、相手のカードの上（口でなくてもよい）か、枠の縁の近くで離したらつなぐ。
-              // 自分自身にはつながない
-              onConnectEnd={(event, connection) => {
-                if (connection.fromNode === null) return
-                const point = event instanceof MouseEvent ? event : event.changedTouches[0]
-                const toNode =
-                  connection.toNode?.id ?? nodeAtDropPoint(point.clientX, point.clientY)
-                if (toNode !== undefined && toNode !== connection.fromNode.id) {
-                  addLine(connection.fromNode.id, toNode)
-                }
-              }}
-              nodeTypes={nodeTypes}
-              edgeTypes={edgeTypes}
-              // 辺の口は 1 種類（source）だけ置くので、線の終わりも同じ口につなげられるようにする
-              connectionMode={ConnectionMode.Loose}
-              // 選んでも前に持ち上げず、ファイルの並び（重なりの順）のまま出す。
-              // 線も持ち上げない（持ち上げると、線がラベルの上に描かれて文字に重なる）
-              elevateNodesOnSelect={false}
-              elevateEdgesOnSelect={false}
-              // 選んだものは Delete か Backspace で消す（書いている途中の欄では文字を消すだけ）
-              deleteKeyCode={['Delete', 'Backspace']}
-              // Shift か ⌘ を押しながらクリックすると、選ぶものに足したり外したりする
-              multiSelectionKeyCode={['Meta', 'Shift']}
-              // 空いている所のドラッグは選ぶ四角（すっかり入ったものを選ぶ）。
-              // トラックパッドの 2 本指で画面が動き、マウスのホイール・ピンチ・⌘＋スクロールで拡大縮小する。
-              // Space を押しながらのドラッグと、中・右ボタンのドラッグでも画面が動く
-              selectionOnDrag
-              panOnScroll
-              panOnDrag={[1, 2]}
-              minZoom={MIN_ZOOM}
-              maxZoom={MAX_ZOOM}
-              fitView
-              forceColorMode="light"
             >
-              <Background />
-              <Controls showInteractive={false} />
-              <BottomBar
-                onAddCard={addCard}
-                onAddFrame={addFrame}
-                selection={barSelection}
-                onSetLineEnds={setLineEnds}
-                onSetColor={setColor}
-                onDelete={deleteSelection}
-              />
-            </ReactFlow>
+              <ContextMenuTrigger className="h-full w-full">
+                <ReactFlow
+                  ref={flowRef}
+                  nodes={nodes}
+                  edges={edges}
+                  onNodesChange={onNodesChange}
+                  onEdgesChange={onEdgesChange}
+                  // 枠を動かすときは、中にすっかり入っているノードも一緒に動かす
+                  onNodeDragStart={(_event, _node, dragged) => startFrameDrag(dragged)}
+                  onNodeDrag={(_event, _node, dragged) => moveFrameMembers(dragged)}
+                  onNodeDragStop={(_event, _node, dragged) => finishDrag(dragged)}
+                  // 四角で選んだあとは、選んだもの全体を囲む四角をつまんで動かす。ノードを動かすときと同じに扱う
+                  onSelectionDragStart={(_event, dragged) => startFrameDrag(dragged)}
+                  onSelectionDrag={(_event, dragged) => moveFrameMembers(dragged)}
+                  onSelectionDragStop={(_event, dragged) => finishDrag(dragged)}
+                  // 四角で選び終えたら、両端とも選んだノードにある線を選ぶ
+                  onSelectionStart={() => {
+                    boxSelecting.current = true
+                  }}
+                  onSelectionEnd={() => {
+                    boxSelecting.current = false
+                    const selected = new Set(selectedNodes.map((node) => node.id))
+                    setSelectedLineIds(
+                      new Set(
+                        lines
+                          .filter(
+                            (line) => selected.has(line.fromNode) && selected.has(line.toNode)
+                          )
+                          .map((line) => line.id)
+                      )
+                    )
+                  }}
+                  onDelete={onDelete}
+                  // カードか枠の右クリックで、最前面・最背面のメニューを出す
+                  onNodeContextMenu={(_event, node) => onNodeContextMenu(node)}
+                  onSelectionContextMenu={(_event, selected) => {
+                    pendingMenuIds.current = selected.map((node) => node.id)
+                  }}
+                  // カードをダブルクリックすると書き始める。枠の名前の上なら名前を書き始め、
+                  // 枠の中の空いている所なら、そこにカードを足す
+                  onNodeDoubleClick={(event, node) => {
+                    if (node.type === 'card') {
+                      setEditingId(node.id)
+                      return
+                    }
+                    if (!(event.target instanceof Element)) return
+                    if (event.target.closest(`.${FRAME_LABEL_CLASS}`) !== null) {
+                      setEditingFrameId(node.id)
+                    } else if (event.target.closest(`.${FRAME_BODY_CLASS}`) !== null) {
+                      addCard(event.clientX, event.clientY)
+                    }
+                  }}
+                  // 空いている所をダブルクリックすると、そこにカードを足す（拡大はしない）
+                  zoomOnDoubleClick={false}
+                  onDoubleClick={(event) => {
+                    if (
+                      event.target instanceof Element &&
+                      event.target.classList.contains('react-flow__pane')
+                    ) {
+                      addCard(event.clientX, event.clientY)
+                    }
+                  }}
+                  // 線をダブルクリックするとラベルを書き始める
+                  onEdgeDoubleClick={(_event, edge) => setEditingLineId(edge.id)}
+                  // 口から引き出した線を、相手のカードの上（口でなくてもよい）か、枠の縁の近くで離したらつなぐ。
+                  // 自分自身にはつながない
+                  onConnectEnd={(event, connection) => {
+                    if (connection.fromNode === null) return
+                    const point = event instanceof MouseEvent ? event : event.changedTouches[0]
+                    const toNode =
+                      connection.toNode?.id ?? nodeAtDropPoint(point.clientX, point.clientY)
+                    if (toNode !== undefined && toNode !== connection.fromNode.id) {
+                      addLine(connection.fromNode.id, toNode)
+                    }
+                  }}
+                  nodeTypes={nodeTypes}
+                  edgeTypes={edgeTypes}
+                  // 辺の口は 1 種類（source）だけ置くので、線の終わりも同じ口につなげられるようにする
+                  connectionMode={ConnectionMode.Loose}
+                  // 選んでも前に持ち上げず、ファイルの並び（重なりの順）のまま出す。
+                  // 線も持ち上げない（持ち上げると、線がラベルの上に描かれて文字に重なる）
+                  elevateNodesOnSelect={false}
+                  elevateEdgesOnSelect={false}
+                  // 選んだものは Delete か Backspace で消す（書いている途中の欄では文字を消すだけ）
+                  deleteKeyCode={['Delete', 'Backspace']}
+                  // Shift か ⌘ を押しながらクリックすると、選ぶものに足したり外したりする
+                  multiSelectionKeyCode={['Meta', 'Shift']}
+                  // 空いている所のドラッグは選ぶ四角（すっかり入ったものを選ぶ）。
+                  // トラックパッドの 2 本指で画面が動き、マウスのホイール・ピンチ・⌘＋スクロールで拡大縮小する。
+                  // Space を押しながらのドラッグと、中・右ボタンのドラッグでも画面が動く
+                  selectionOnDrag
+                  panOnScroll
+                  panOnDrag={[1, 2]}
+                  minZoom={MIN_ZOOM}
+                  maxZoom={MAX_ZOOM}
+                  fitView
+                  forceColorMode="light"
+                >
+                  <Background />
+                  <Controls showInteractive={false} />
+                  <BottomBar
+                    onAddCard={addCard}
+                    onAddFrame={addFrame}
+                    selection={barSelection}
+                    onSetLineEnds={setLineEnds}
+                    onSetColor={setColor}
+                    onDelete={deleteSelection}
+                  />
+                </ReactFlow>
+              </ContextMenuTrigger>
+              <ContextMenuContent>
+                <ContextMenuItem onClick={() => moveNodes(menuNodeIds, 'front')}>
+                  <BringToFront />
+                  最前面へ
+                </ContextMenuItem>
+                <ContextMenuItem onClick={() => moveNodes(menuNodeIds, 'forward')}>
+                  <LayerArrowUp />1 つ前面へ
+                </ContextMenuItem>
+                <ContextMenuItem onClick={() => moveNodes(menuNodeIds, 'backward')}>
+                  <LayerArrowDown />1 つ背面へ
+                </ContextMenuItem>
+                <ContextMenuItem onClick={() => moveNodes(menuNodeIds, 'back')}>
+                  <SendToBack />
+                  最背面へ
+                </ContextMenuItem>
+              </ContextMenuContent>
+            </ContextMenu>
           </FrameEditingContext>
         </LineEditingContext>
       </CardEditingContext>

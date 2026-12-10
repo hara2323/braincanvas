@@ -6,6 +6,8 @@ import type { ChosenFolder, CreatedBoard, OpenedFolder } from '../board/board-en
 const api = {
   /** フォルダを選ぶ画面を出し、その中の盤面の一覧を返す。やめたら null */
   openFolder: (): Promise<OpenedFolder | null> => ipcRenderer.invoke('open-folder'),
+  /** 開いたフォルダの中を探し直し、盤面の一覧を作り直して返す */
+  reloadBoards: (): Promise<OpenedFolder> => ipcRenderer.invoke('reload-boards'),
   /** 一覧にある盤面ファイルの中身を返す */
   readBoard: (path: string): Promise<string> => ipcRenderer.invoke('read-board', path),
   /** 一覧にある盤面ファイルに、画面での編集を書き込み、それを元に戻す編集（取り消し用）と、

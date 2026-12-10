@@ -97,6 +97,17 @@ app.whenReady().then(() => {
     return { root, boards }
   })
 
+  // 開いたフォルダの中を探し直し、盤面の一覧を作り直して返す（外で増えた・消えた盤面を一覧に出す）
+  ipcMain.handle('reload-boards', async (): Promise<OpenedFolder> => {
+    const root = openedRoot
+    if (root === null) throw new Error('フォルダを開いていない')
+    const boards = await findBoards(root)
+    // 探している間に別のフォルダを開いたら、その一覧を上書きしない
+    if (openedRoot !== root) throw new Error('読み直している間に別のフォルダを開いた')
+    knownBoardPaths = new Set(boards.map((board) => board.path))
+    return { root, boards }
+  })
+
   // 盤面を置くフォルダを選ぶ画面を出す。current（開いたフォルダからの相対パス）から始める。やめたら null
   ipcMain.handle(
     'choose-board-folder',

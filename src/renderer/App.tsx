@@ -18,6 +18,20 @@ function App(): React.JSX.Element {
     setSelectedPath(null)
   }
 
+  // 開いたフォルダの中を探し直し、一覧を作り直す（外で増えた・消えた盤面を出す）。
+  // 開いている盤面が消えていたら閉じる
+  const reloadBoards = async (): Promise<void> => {
+    let reloaded: OpenedFolder
+    try {
+      reloaded = await window.braincanvas.reloadBoards()
+    } catch {
+      // 探している間に別のフォルダを開いたときは、そちらの一覧のままにする
+      return
+    }
+    setFolder(reloaded)
+    setSelectedPath((path) => (reloaded.boards.some((board) => board.path === path) ? path : null))
+  }
+
   // 作った盤面は、読み直した一覧に入れて開く
   const openCreated = (opened: OpenedFolder, path: string): void => {
     setFolder(opened)
@@ -34,6 +48,7 @@ function App(): React.JSX.Element {
         folder={folder}
         selectedPath={selectedPath}
         onOpenFolder={openFolder}
+        onReload={() => void reloadBoards()}
         onNewBoard={() => setCreating(true)}
         onSelect={setSelectedPath}
       />

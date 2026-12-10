@@ -6,6 +6,7 @@ declare global {
     /** preload が出す API（src/preload/index.ts） */
     braincanvas: {
       openFolder(): Promise<OpenedFolder | null>
+      reloadBoards(): Promise<OpenedFolder>
       readBoard(path: string): Promise<string>
       editBoard(path: string, edits: BoardEdit[]): Promise<EditResult>
       watchBoard(path: string, onChange: (text: string | null) => void): () => void

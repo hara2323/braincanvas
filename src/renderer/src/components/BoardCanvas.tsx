@@ -8,26 +8,36 @@ import {
   useNodesState,
   useReactFlow,
   type OnEdgesChange,
-  type ResizeParams
+  type ResizeParams,
+  type XYPosition
 } from '@xyflow/react'
 import '@xyflow/react/style.css'
 import { createId, type BoardEdit } from '../../../board/board-edit'
 import { parseBoard } from '../../../board/board-file'
-import type { Line, LineEnd } from '../../../board/board-model'
-import BottomBar from './BottomBar'
+import type { CanvasColor, Line, LineEnd } from '../../../board/board-model'
+import BottomBar, { type BarTarget } from './BottomBar'
 import CardNode, { type CardFlowNode } from './CardNode'
-import FrameNode from './FrameNode'
+import FrameNode, { FRAME_BODY_CLASS, FRAME_LABEL_CLASS, type FrameFlowNode } from './FrameNode'
 import LineEdge, { type LineFlowEdge } from './LineEdge'
-import { toFlowEdges, toFlowNodes, toGeometryEdit, type BoardFlowNode } from './board-flow'
+import {
+  FRAME_Z_INDEX,
+  nodesInside,
+  toFlowEdges,
+  toFlowNodes,
+  toGeometryEdit,
+  type BoardFlowNode
+} from './board-flow'
 import { CardEditingContext } from './card-editing'
+import { FrameEditingContext } from './frame-editing'
 import { SaveGeometryContext } from './geometry-save'
 import { LineEditingContext } from './line-editing'
 
 const nodeTypes = { card: CardNode, frame: FrameNode }
 const edgeTypes = { line: LineEdge }
 
-// 足したばかりのカードの大きさ
+// 足したばかりのカードと枠の大きさ
 const NEW_CARD_SIZE = { width: 260, height: 140 }
+const NEW_FRAME_SIZE = { width: 480, height: 320 }
 
 // 線を枠につなぐのは、枠の縁からこの幅（画面の px）までの内側か、枠の名前の上で離したときだけ
 const FRAME_EDGE_MARGIN = 16
@@ -53,6 +63,21 @@ function nodeAtDropPoint(clientX: number, clientY: number): string | undefined {
 interface BoardCanvasProps {
   /** 選んだ盤面ファイルのパス。選んでいなければ null */
   boardPath: string | null
+}
+
+/** ノードの色を変えたもの。color が undefined なら色を消す */
+function withColor(node: BoardFlowNode, color: CanvasColor | undefined): BoardFlowNode {
+  return node.type === 'card'
+    ? { ...node, data: { ...node.data, color } }
+    : { ...node, data: { ...node.data, color } }
+}
+
+/** 枠と一緒に動かしている、枠の中のノード。動かし始めたときの位置で持つ */
+interface FrameDrag {
+  /** 動かしている枠の 1 つ。この枠の動いた量だけ中のノードを動かす */
+  anchorId: string
+  anchorStart: XYPosition
+  members: BoardFlowNode[]
 }
 
 interface LoadedBoard {
@@ -127,9 +152,11 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
     [lines, nodes, selectedLineIds]
   )
   const [saveFailed, setSaveFailed] = useState(false)
-  // 書いている途中のカードと、ラベルを書いている途中の線
+  // 書いている途中のカード、ラベルを書いている途中の線、名前を書いている途中の枠
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editingLineId, setEditingLineId] = useState<string | null>(null)
+  const [editingFrameId, setEditingFrameId] = useState<string | null>(null)
+  const frameDrag = useRef<FrameDrag | null>(null)
   // 足したばかりで、まだ書き終えていないカード。空のまま書き終えたら消す
   const justAddedId = useRef<string | null>(null)
   const { screenToFlowPosition } = useReactFlow()
@@ -237,6 +264,109 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
     [editingId, finishEditing]
   )
 
+  // 画面の座標（client）を真ん中にして枠を足し、そのまま名前を書き始める。
+  // 足した枠は枠の中で一番上（カードより下）に出す。名前を書かずに離れても枠は残す
+  const addFrame = (clientX: number, clientY: number): void => {
+    const center = screenToFlowPosition({ x: clientX, y: clientY })
+    const id = createId(usedIds())
+    const frame: FrameFlowNode = {
+      id,
+      type: 'frame',
+      position: {
+        x: Math.round(center.x - NEW_FRAME_SIZE.width / 2),
+        y: Math.round(center.y - NEW_FRAME_SIZE.height / 2)
+      },
+      ...NEW_FRAME_SIZE,
+      zIndex: FRAME_Z_INDEX,
+      data: {},
+      selected: true
+    }
+    setNodes((current) => {
+      const deselected = current.map((node) =>
+        node.selected ? { ...node, selected: false } : node
+      )
+      const lastFrame = deselected.findLastIndex((node) => node.type === 'frame')
+      return [...deselected.slice(0, lastFrame + 1), frame, ...deselected.slice(lastFrame + 1)]
+    })
+    setSelectedLineIds(new Set())
+    setEditingFrameId(id)
+    save([{ type: 'add-frame', id, label: '', ...frame.position, ...NEW_FRAME_SIZE }])
+  }
+
+  // 枠の名前を書き終えたら表示に戻し、変わっていれば保存する。空白だけなら名前を消す
+  const finishFrameLabel = useCallback(
+    (id: string, label: string | null) => {
+      setEditingFrameId((current) => (current === id ? null : current))
+      if (label === null) return
+      const next = label.trim() === '' ? undefined : label
+      setNodes((current) =>
+        current.map((node) =>
+          node.id === id && node.type === 'frame'
+            ? { ...node, data: { ...node.data, label: next } }
+            : node
+        )
+      )
+      save([{ type: 'set-frame-label', id, label }])
+    },
+    [save, setNodes]
+  )
+  const frameEditing = useMemo(
+    () => ({ editingId: editingFrameId, finish: finishFrameLabel }),
+    [editingFrameId, finishFrameLabel]
+  )
+
+  // 選んでいるカード・枠・線の色を変える。null なら色を消す
+  const setColor = useCallback(
+    (target: BarTarget, color: CanvasColor | null) => {
+      if (target.kind === 'line') {
+        const { id } = target.line
+        setLines((current) =>
+          current.map((line) => (line.id === id ? { ...line, color: color ?? undefined } : line))
+        )
+        save([{ type: 'set-line-color', id, color }])
+      } else {
+        const { id } = target
+        setNodes((current) =>
+          current.map((node) => (node.id === id ? withColor(node, color ?? undefined) : node))
+        )
+        save([{ type: 'set-node-color', id, color }])
+      }
+    },
+    [save, setNodes]
+  )
+
+  // 枠を動かし始めたら、その枠の中にすっかり入っているノードを覚えておき、一緒に動かす
+  const startFrameDrag = (dragged: BoardFlowNode[]): void => {
+    const anchor = dragged.find((node) => node.type === 'frame')
+    const members = anchor === undefined ? [] : nodesInside(dragged, nodes)
+    frameDrag.current =
+      anchor === undefined || members.length === 0
+        ? null
+        : { anchorId: anchor.id, anchorStart: { ...anchor.position }, members }
+  }
+
+  /** 枠の動いた量だけ中のノードを動かし、動かした後の中のノードを返す */
+  const moveFrameMembers = (dragged: BoardFlowNode[]): BoardFlowNode[] => {
+    const drag = frameDrag.current
+    const anchor = dragged.find((node) => node.id === drag?.anchorId)
+    if (drag === null || anchor === undefined) return []
+    const dx = anchor.position.x - drag.anchorStart.x
+    const dy = anchor.position.y - drag.anchorStart.y
+    const moved = new Map(
+      drag.members.map((member) => [
+        member.id,
+        { x: member.position.x + dx, y: member.position.y + dy }
+      ])
+    )
+    setNodes((current) =>
+      current.map((node) => {
+        const position = moved.get(node.id)
+        return position === undefined ? node : { ...node, position }
+      })
+    )
+    return drag.members.map((member) => ({ ...member, position: moved.get(member.id)! }))
+  }
+
   // 線を足す。足した線を選び、下のバーで矢印をすぐ変えられるようにする
   const addLine = (fromNode: string, toNode: string): void => {
     const id = createId(usedIds())
@@ -276,70 +406,99 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
     [editingLineId, finishLabel]
   )
 
-  // 線を 1 本だけ選んでいる（ノードは選んでいない）ときは、下のバーを線の編集にする
+  // カードか枠を 1 つだけ、または線を 1 本だけ選んでいるときは、下のバーをその編集にする
+  const selectedNodes = nodes.filter((node) => node.selected)
   const selectedLine =
-    selectedLineIds.size === 1 && !nodes.some((node) => node.selected)
-      ? (lines.find((line) => selectedLineIds.has(line.id)) ?? null)
-      : null
+    selectedLineIds.size === 1 && selectedNodes.length === 0
+      ? lines.find((line) => selectedLineIds.has(line.id))
+      : undefined
+  const barTarget: BarTarget | null =
+    selectedNodes.length === 1 && selectedLineIds.size === 0
+      ? { kind: 'node', id: selectedNodes[0].id, color: selectedNodes[0].data.color }
+      : selectedLine !== undefined
+        ? { kind: 'line', line: selectedLine }
+        : null
 
   return (
     <SaveGeometryContext value={saveGeometry}>
       <CardEditingContext value={cardEditing}>
         <LineEditingContext value={lineEditing}>
-          <ReactFlow
-            nodes={nodes}
-            edges={edges}
-            onNodesChange={onNodesChange}
-            onEdgesChange={onEdgesChange}
-            // ドラッグを離したら、動かしたノード（複数のときは全部）の位置を保存する
-            onNodeDragStop={(_event, _node, dragged) => save(dragged.map(toGeometryEdit))}
-            // カードをダブルクリックすると書き始める
-            onNodeDoubleClick={(_event, node) => {
-              if (node.type === 'card') setEditingId(node.id)
-            }}
-            // 空いている所をダブルクリックすると、そこにカードを足す（拡大はしない）
-            zoomOnDoubleClick={false}
-            onDoubleClick={(event) => {
-              if (
-                event.target instanceof Element &&
-                event.target.classList.contains('react-flow__pane')
-              ) {
-                addCard(event.clientX, event.clientY)
-              }
-            }}
-            // 線をダブルクリックするとラベルを書き始める
-            onEdgeDoubleClick={(_event, edge) => setEditingLineId(edge.id)}
-            // 口から引き出した線を、相手のカードの上（口でなくてもよい）か、枠の縁の近くで離したらつなぐ。
-            // 自分自身にはつながない
-            onConnectEnd={(event, connection) => {
-              if (connection.fromNode === null) return
-              const point = event instanceof MouseEvent ? event : event.changedTouches[0]
-              const toNode = connection.toNode?.id ?? nodeAtDropPoint(point.clientX, point.clientY)
-              if (toNode !== undefined && toNode !== connection.fromNode.id) {
-                addLine(connection.fromNode.id, toNode)
-              }
-            }}
-            nodeTypes={nodeTypes}
-            edgeTypes={edgeTypes}
-            // 辺の口は 1 種類（source）だけ置くので、線の終わりも同じ口につなげられるようにする
-            connectionMode={ConnectionMode.Loose}
-            // 選んでも前に持ち上げず、ファイルの並び（重なりの順）のまま出す。
-            // 線も持ち上げない（持ち上げると、線がラベルの上に描かれて文字に重なる）
-            elevateNodesOnSelect={false}
-            elevateEdgesOnSelect={false}
-            // 消す操作はまだ作っていないので、Delete・Backspace では消さない
-            deleteKeyCode={null}
-            fitView
-            forceColorMode="light"
-          >
-            <Background />
-            <Controls showInteractive={false} />
-            <BottomBar
-              onAddCard={addCard}
-              selectedLine={selectedLine}
-              onSetLineEnds={setLineEnds}
-            />
-          </ReactFlow>
+          <FrameEditingContext value={frameEditing}>
+            <ReactFlow
+              nodes={nodes}
+              edges={edges}
+              onNodesChange={onNodesChange}
+              onEdgesChange={onEdgesChange}
+              // 枠を動かすときは、中にすっかり入っているノードも一緒に動かす
+              onNodeDragStart={(_event, _node, dragged) => startFrameDrag(dragged)}
+              onNodeDrag={(_event, _node, dragged) => moveFrameMembers(dragged)}
+              // ドラッグを離したら、動かしたノード（複数のときは全部。枠の中のノードも）の位置を保存する
+              onNodeDragStop={(_event, _node, dragged) => {
+                const members = moveFrameMembers(dragged)
+                frameDrag.current = null
+                save([...dragged, ...members].map(toGeometryEdit))
+              }}
+              // カードをダブルクリックすると書き始める。枠の名前の上なら名前を書き始め、
+              // 枠の中の空いている所なら、そこにカードを足す
+              onNodeDoubleClick={(event, node) => {
+                if (node.type === 'card') {
+                  setEditingId(node.id)
+                  return
+                }
+                if (!(event.target instanceof Element)) return
+                if (event.target.closest(`.${FRAME_LABEL_CLASS}`) !== null) {
+                  setEditingFrameId(node.id)
+                } else if (event.target.closest(`.${FRAME_BODY_CLASS}`) !== null) {
+                  addCard(event.clientX, event.clientY)
+                }
+              }}
+              // 空いている所をダブルクリックすると、そこにカードを足す（拡大はしない）
+              zoomOnDoubleClick={false}
+              onDoubleClick={(event) => {
+                if (
+                  event.target instanceof Element &&
+                  event.target.classList.contains('react-flow__pane')
+                ) {
+                  addCard(event.clientX, event.clientY)
+                }
+              }}
+              // 線をダブルクリックするとラベルを書き始める
+              onEdgeDoubleClick={(_event, edge) => setEditingLineId(edge.id)}
+              // 口から引き出した線を、相手のカードの上（口でなくてもよい）か、枠の縁の近くで離したらつなぐ。
+              // 自分自身にはつながない
+              onConnectEnd={(event, connection) => {
+                if (connection.fromNode === null) return
+                const point = event instanceof MouseEvent ? event : event.changedTouches[0]
+                const toNode =
+                  connection.toNode?.id ?? nodeAtDropPoint(point.clientX, point.clientY)
+                if (toNode !== undefined && toNode !== connection.fromNode.id) {
+                  addLine(connection.fromNode.id, toNode)
+                }
+              }}
+              nodeTypes={nodeTypes}
+              edgeTypes={edgeTypes}
+              // 辺の口は 1 種類（source）だけ置くので、線の終わりも同じ口につなげられるようにする
+              connectionMode={ConnectionMode.Loose}
+              // 選んでも前に持ち上げず、ファイルの並び（重なりの順）のまま出す。
+              // 線も持ち上げない（持ち上げると、線がラベルの上に描かれて文字に重なる）
+              elevateNodesOnSelect={false}
+              elevateEdgesOnSelect={false}
+              // 消す操作はまだ作っていないので、Delete・Backspace では消さない
+              deleteKeyCode={null}
+              fitView
+              forceColorMode="light"
+            >
+              <Background />
+              <Controls showInteractive={false} />
+              <BottomBar
+                onAddCard={addCard}
+                onAddFrame={addFrame}
+                target={barTarget}
+                onSetLineEnds={setLineEnds}
+                onSetColor={setColor}
+              />
+            </ReactFlow>
+          </FrameEditingContext>
         </LineEditingContext>
       </CardEditingContext>
       {saveFailed && (

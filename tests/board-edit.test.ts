@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { applyBoardEdits, createId } from '../src/board/board-edit'
+import { applyBoardEdits, createId, toBoardEdits } from '../src/board/board-edit'
 
 describe('applyBoardEdits', () => {
   it('位置と大きさだけを整数で書き換え、扱わないノードや項目と書き方は残す', () => {
@@ -87,10 +87,95 @@ describe('applyBoardEdits', () => {
     ])
   })
 
+  it('足した枠は一番後ろの枠のすぐ後（カードより前）に入り、空白だけの名前は書かない', () => {
+    const source = JSON.stringify({
+      nodes: [
+        { id: 'g', type: 'group', x: 0, y: 0, width: 300, height: 200 },
+        { id: 'a', type: 'text', text: 'A', x: 0, y: 0, width: 100, height: 50 }
+      ]
+    })
+    const result = applyBoardEdits(source, [
+      { type: 'add-frame', id: 'h', label: '  ', x: 10.4, y: 20, width: 480, height: 320 }
+    ])
+    expect(JSON.parse(result).nodes.map((node: { id: string }) => node.id)).toEqual(['g', 'h', 'a'])
+    expect(JSON.parse(result).nodes[1]).toEqual({
+      id: 'h',
+      type: 'group',
+      x: 10,
+      y: 20,
+      width: 480,
+      height: 320
+    })
+  })
+
+  it('枠がなければ、足した枠は先頭（すべてのカードより下）に入る', () => {
+    const source = JSON.stringify({ nodes: [{ id: 'a', type: 'text', text: 'A' }] })
+    const result = applyBoardEdits(source, [
+      { type: 'add-frame', id: 'h', label: '案', x: 0, y: 0, width: 480, height: 320 }
+    ])
+    expect(JSON.parse(result).nodes.map((node: { id: string }) => node.id)).toEqual(['h', 'a'])
+    expect(JSON.parse(result).nodes[0].label).toBe('案')
+  })
+
+  it('枠の名前は枠にだけ当て、空白だけなら名前の項目を消す', () => {
+    const source = JSON.stringify({
+      nodes: [
+        { id: 'g', type: 'group', label: '前の名前' },
+        { id: 'h', type: 'group' },
+        { id: 'a', type: 'text', text: 'A' }
+      ]
+    })
+    const result = applyBoardEdits(source, [
+      { type: 'set-frame-label', id: 'g', label: ' ' },
+      { type: 'set-frame-label', id: 'h', label: '新しい名前' },
+      { type: 'set-frame-label', id: 'a', label: 'カードには書かない' }
+    ])
+    expect(JSON.parse(result).nodes).toEqual([
+      { id: 'g', type: 'group' },
+      { id: 'h', type: 'group', label: '新しい名前' },
+      { id: 'a', type: 'text', text: 'A' }
+    ])
+  })
+
+  it('ノードと線の色を変え、null なら色の項目を消す', () => {
+    const source = JSON.stringify({
+      nodes: [
+        { id: 'a', type: 'text', text: 'A', color: '1' },
+        { id: 'g', type: 'group' }
+      ],
+      edges: [{ id: 'ag', fromNode: 'a', toNode: 'g' }]
+    })
+    const result = JSON.parse(
+      applyBoardEdits(source, [
+        { type: 'set-node-color', id: 'a', color: null },
+        { type: 'set-node-color', id: 'g', color: '4' },
+        { type: 'set-line-color', id: 'ag', color: '#336699' }
+      ])
+    )
+    expect(result.nodes).toEqual([
+      { id: 'a', type: 'text', text: 'A' },
+      { id: 'g', type: 'group', color: '4' }
+    ])
+    expect(result.edges).toEqual([{ id: 'ag', fromNode: 'a', toNode: 'g', color: '#336699' }])
+  })
+
   it('もうある id のカードは足さない', () => {
     const source = JSON.stringify({ nodes: [{ id: 'a', type: 'text', text: 'A' }] })
     const edit = { type: 'add-card', id: 'a', text: '', x: 0, y: 0, width: 1, height: 1 } as const
     expect(() => applyBoardEdits(source, [edit])).toThrow()
+  })
+})
+
+describe('toBoardEdits', () => {
+  it('色はプリセットか #RRGGBB か null だけを受け取る', () => {
+    expect(toBoardEdits([{ type: 'set-node-color', id: 'a', color: '6' }])).toEqual([
+      { type: 'set-node-color', id: 'a', color: '6' }
+    ])
+    expect(toBoardEdits([{ type: 'set-line-color', id: 'l', color: null }])).toEqual([
+      { type: 'set-line-color', id: 'l', color: null }
+    ])
+    expect(() => toBoardEdits([{ type: 'set-node-color', id: 'a', color: 'red' }])).toThrow()
+    expect(() => toBoardEdits([{ type: 'set-node-color', id: 'a' }])).toThrow()
   })
 })
 

@@ -1,6 +1,14 @@
 // 盤面ファイル（JSON Canvas 1.0）の読み込み。今は表示に要るものだけを読み、細かい確かめは後で足す
 
-import type { Board, BoardNode, CanvasColor, Line, LineEnd, LineSide } from './board-model'
+import {
+  isCanvasColor,
+  type Board,
+  type BoardNode,
+  type CanvasColor,
+  type Line,
+  type LineEnd,
+  type LineSide
+} from './board-model'
 
 type JsonObject = Record<string, unknown>
 
@@ -80,8 +88,7 @@ function toEnd(value: unknown, fallback: LineEnd): LineEnd {
 
 /** プリセット（"1"〜"6"）か "#RRGGBB" の色だけを受け取る */
 function toColor(value: unknown): CanvasColor | undefined {
-  if (typeof value !== 'string') return undefined
-  return /^[1-6]$/.test(value) || /^#[0-9a-fA-F]{6}$/.test(value) ? value : undefined
+  return isCanvasColor(value) ? value : undefined
 }
 
 function isObject(value: unknown): value is JsonObject {

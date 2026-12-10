@@ -1,7 +1,7 @@
 // 盤面ファイルの書き換え。画面での編集を「どこをどう変えたか」の並びで受け取り、ファイルのその所だけを書き換える。
 // 扱わない種類のノードや知らない項目は、そのまま残す
 
-import type { LineEnd } from './board-model'
+import { isCanvasColor, type CanvasColor, type LineEnd } from './board-model'
 
 type JsonObject = Record<string, unknown>
 
@@ -24,6 +24,39 @@ export interface AddCardEdit {
   y: number
   width: number
   height: number
+}
+
+/** 枠を足す。今ある枠のうち一番後ろの枠のすぐ後（枠の中で一番上）に置く。枠がなければ先頭に置く。
+ * 名前が空白だけなら名前の項目は書かない */
+export interface AddFrameEdit {
+  type: 'add-frame'
+  id: string
+  label: string
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+/** 枠の名前を変える。空白だけなら名前を消す */
+export interface SetFrameLabelEdit {
+  type: 'set-frame-label'
+  id: string
+  label: string
+}
+
+/** カードか枠の色を変える。null なら色を消す */
+export interface SetNodeColorEdit {
+  type: 'set-node-color'
+  id: string
+  color: CanvasColor | null
+}
+
+/** 線の色を変える。null なら色を消す */
+export interface SetLineColorEdit {
+  type: 'set-line-color'
+  id: string
+  color: CanvasColor | null
 }
 
 /** カードの中身（Markdown）を変える */
@@ -66,6 +99,10 @@ export interface SetLineLabelEdit {
 export type BoardEdit =
   | SetGeometryEdit
   | AddCardEdit
+  | AddFrameEdit
+  | SetFrameLabelEdit
+  | SetNodeColorEdit
+  | SetLineColorEdit
   | SetTextEdit
   | RemoveNodeEdit
   | AddLineEdit
@@ -105,6 +142,37 @@ export function applyBoardEdits(source: string, edits: BoardEdit[]): string {
           text: edit.text,
           ...roundGeometry(edit)
         })
+        break
+      }
+      case 'add-frame': {
+        if (findNode(edit.id) !== undefined) throw new Error('同じ id のノードがもうある')
+        if (!Array.isArray(json.nodes)) json.nodes = []
+        const nodes = json.nodes as unknown[]
+        const lastFrame = nodes.findLastIndex((node) => isObject(node) && node.type === 'group')
+        nodes.splice(lastFrame + 1, 0, {
+          id: edit.id,
+          type: 'group',
+          ...(edit.label.trim() === '' ? {} : { label: edit.label }),
+          ...roundGeometry(edit)
+        })
+        break
+      }
+      case 'set-frame-label': {
+        // 枠以外や、見つからないノードへの編集は捨てる
+        const node = findNode(edit.id)
+        if (node?.type === 'group') {
+          setOrDelete(node, 'label', edit.label.trim() === '' ? undefined : edit.label)
+        }
+        break
+      }
+      case 'set-node-color': {
+        const node = findNode(edit.id)
+        if (node !== undefined) setOrDelete(node, 'color', edit.color ?? undefined)
+        break
+      }
+      case 'set-line-color': {
+        const line = findLine(edit.id)
+        if (line !== undefined) setOrDelete(line, 'color', edit.color ?? undefined)
         break
       }
       case 'set-text': {
@@ -165,6 +233,18 @@ export function toBoardEdits(value: unknown): BoardEdit[] {
       }
       if (item.type === 'add-card' && typeof item.text === 'string' && hasGeometry(item)) {
         return { type: 'add-card', id, text: item.text, ...pickGeometry(item) }
+      }
+      if (item.type === 'add-frame' && typeof item.label === 'string' && hasGeometry(item)) {
+        return { type: 'add-frame', id, label: item.label, ...pickGeometry(item) }
+      }
+      if (item.type === 'set-frame-label' && typeof item.label === 'string') {
+        return { type: 'set-frame-label', id, label: item.label }
+      }
+      if (
+        (item.type === 'set-node-color' || item.type === 'set-line-color') &&
+        (item.color === null || isCanvasColor(item.color))
+      ) {
+        return { type: item.type, id, color: item.color }
       }
       if (item.type === 'set-text' && typeof item.text === 'string') {
         return { type: 'set-text', id, text: item.text }

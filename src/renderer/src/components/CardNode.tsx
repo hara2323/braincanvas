@@ -5,9 +5,10 @@ import remarkGfm from 'remark-gfm'
 import MermaidDiagram from './MermaidDiagram'
 import SideHandles from './SideHandles'
 import { CardEditingContext } from './card-editing'
-import { toTint } from './canvas-color'
+import { toCssColor, toTint } from './canvas-color'
 import { SaveGeometryContext } from './geometry-save'
 
+/** カード。color は盤面の色（プリセットか "#RRGGBB"） */
 export type CardFlowNode = Node<{ text: string; color?: string }, 'card'>
 
 // 標準の Markdown に加えて、GitHub 式（表・打ち消し線・チェックリスト・URL の自動リンク）を読む。
@@ -89,10 +90,9 @@ function CardEditor({ text, onFinish }: CardEditorProps): React.JSX.Element {
 function CardNode({ id, data, selected }: NodeProps<CardFlowNode>): React.JSX.Element {
   const saveGeometry = useContext(SaveGeometryContext)
   const editing = useContext(CardEditingContext)
+  const color = toCssColor(data.color)
   const colorStyle =
-    data.color === undefined
-      ? undefined
-      : { borderColor: data.color, backgroundColor: toTint(data.color, 10) }
+    color === undefined ? undefined : { borderColor: color, backgroundColor: toTint(color, 10) }
   return (
     <>
       <NodeResizer

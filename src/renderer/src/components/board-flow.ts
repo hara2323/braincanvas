@@ -18,7 +18,10 @@ interface Box {
   height: number
 }
 
-/** 盤面のカードと枠をノードにする。枠は線とカードの下に出す */
+// 枠は線とカードの下に出す
+export const FRAME_Z_INDEX = -1
+
+/** 盤面のカードと枠をノードにする。色は盤面の値のまま持ち、出すときに CSS の色にする */
 export function toFlowNodes(board: Board): BoardFlowNode[] {
   return board.nodes.map((node): BoardFlowNode => {
     const common = {
@@ -27,12 +30,22 @@ export function toFlowNodes(board: Board): BoardFlowNode[] {
       width: node.width,
       height: node.height
     }
-    const color = toCssColor(node.color)
+    const { color } = node
     if (node.type === 'group') {
-      return { ...common, type: 'frame', zIndex: -1, data: { label: node.label, color } }
+      return { ...common, type: 'frame', zIndex: FRAME_Z_INDEX, data: { label: node.label, color } }
     }
     return { ...common, type: 'card', data: { text: node.text, color } }
   })
+}
+
+/** 動かすノード（moving）のうちの枠の中に、すっかり入っているノード。moving に入っているものは含めない。
+ * JSON Canvas の枠は中身を位置で決めるので、枠を動かすときはこれを一緒に動かす */
+export function nodesInside(moving: BoardFlowNode[], nodes: BoardFlowNode[]): BoardFlowNode[] {
+  const movingIds = new Set(moving.map((node) => node.id))
+  const frameBoxes = moving.filter((node) => node.type === 'frame').map(toBox)
+  return nodes.filter(
+    (node) => !movingIds.has(node.id) && frameBoxes.some((frame) => contains(frame, toBox(node)))
+  )
 }
 
 /** 盤面の線を React Flow の線にする。辺の指定がない線は、今のノードの位置から向き合う辺を選ぶ */

@@ -520,7 +520,6 @@ function BoardView({
     ])
   }
 
-  // 選んでいるもの全部を消す。消すと React Flow から onDelete に届く
   // 選んでいるカード・枠を揃え、自分の操作として保存する。動いた枠の中のものも一緒に動かす
   const alignSelection = (mode: AlignMode): void => {
     const selectedIds = new Set(selectedNodes.map((node) => node.id))
@@ -537,6 +536,7 @@ function BoardView({
     )
   }
 
+  // 選んでいるもの全部を消す。消すと React Flow から onDelete に届く
   const deleteSelection = (): void => {
     void deleteElements({
       nodes: selectedNodes.map(({ id }) => ({ id })),

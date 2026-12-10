@@ -7,7 +7,6 @@ import {
   ReactFlowProvider,
   useNodesState,
   useReactFlow,
-  type OnEdgesChange,
   type ResizeParams,
   type XYPosition
 } from '@xyflow/react'
@@ -33,7 +32,6 @@ import {
   toFlowEdges,
   toFlowNodes,
   toGeometryEdit,
-  withSelection,
   type BoardFlowNode
 } from './board-flow'
 import { historyFor } from './board-history'
@@ -41,9 +39,11 @@ import { CardEditingContext } from '../board-elements/card-editing'
 import { FrameEditingContext } from '../board-elements/frame-editing'
 import { SaveGeometryContext } from '../board-elements/geometry-save'
 import { LineEditingContext } from '../board-elements/line-editing'
+import { useBoardSelection } from './use-board-selection'
 import { useFrameDrag } from './use-frame-drag'
 import { useNodeOrderMenu } from './use-node-order-menu'
 import { MAX_ZOOM, MIN_ZOOM, useWheelZoom } from './use-wheel-zoom'
+import { isTyping } from './typing-target'
 import {
   ContextMenu,
   ContextMenuContent,
@@ -63,11 +63,6 @@ const NEW_FRAME_SIZE = { width: 480, height: 320 }
 
 // 線を枠につなぐのは、枠の縁からこの幅（画面の px）までの内側か、枠の名前の上で離したときだけ
 const FRAME_EDGE_MARGIN = 16
-
-/** 書いている途中の欄（カードの中身、枠の名前、線のラベル）での操作か */
-function isTyping(target: EventTarget | null): boolean {
-  return target instanceof Element && target.closest('textarea, input') !== null
-}
 
 /** 線を離した所にあるノードの id。枠の中の空いている所や、何もない所なら undefined */
 function nodeAtDropPoint(clientX: number, clientY: number): string | undefined {
@@ -164,7 +159,17 @@ interface BoardViewProps {
 function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.JSX.Element {
   const [nodes, setNodes, onNodesChange] = useNodesState<BoardFlowNode>(initialNodes)
   const [lines, setLines] = useState<Line[]>(initialLines)
-  const [selectedLineIds, setSelectedLineIds] = useState<ReadonlySet<string>>(() => new Set())
+  const {
+    selectedNodes,
+    selectedLines,
+    selectedLineIds,
+    selectOnly,
+    clearLineSelection,
+    keepLinesSelected,
+    onEdgesChange,
+    onSelectionStart,
+    onSelectionEnd
+  } = useBoardSelection(nodes, setNodes, lines)
   // 線は、ノードの今の位置から引き直す
   const edges = useMemo(
     () => toFlowEdges(lines, nodes, selectedLineIds),
@@ -175,8 +180,6 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editingLineId, setEditingLineId] = useState<string | null>(null)
   const [editingFrameId, setEditingFrameId] = useState<string | null>(null)
-  // 空いている所からドラッグして、四角で選んでいる途中か
-  const boxSelecting = useRef(false)
   // 足したばかりで、まだ書き終えていないカード。空のまま書き終えたら消す
   const justAddedId = useRef<string | null>(null)
   const { screenToFlowPosition, deleteElements } = useReactFlow<BoardFlowNode, LineFlowEdge>()
@@ -184,47 +187,6 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
   // マウスが盤面の上にあるときの位置（画面の座標）。盤面の外なら null。貼る場所に使う
   const pointer = useRef<XYPosition | null>(null)
   useWheelZoom(flowRef)
-
-  // nodeIds のノードと lineIds の線だけを選ぶ。下のバーはその編集になり、何も選ばなければ「足す」に戻る
-  const selectOnly = useCallback(
-    (nodeIds: Iterable<string> = [], lineIds: Iterable<string> = []) => {
-      const ids = new Set(nodeIds)
-      setNodes((current) => withSelection(current, ids))
-      setSelectedLineIds(new Set(lineIds))
-    },
-    [setNodes]
-  )
-  const clearSelection = useCallback(() => selectOnly(), [selectOnly])
-
-  // Esc で選んだものを外す。書いている途中の欄の Esc は、その欄が受ける
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== 'Escape' || event.isComposing) return
-      if (isTyping(event.target)) return
-      clearSelection()
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [clearSelection])
-
-  // 線の選び方は、React Flow から届く選ぶ・外すの知らせで覚える。
-  // 四角で選んでいる途中は、React Flow が片方の端だけ四角に入った線も選ぶので、選ぶ知らせは受けない
-  // （四角で選び終えたときに、両端とも選んだノードにある線を選ぶ）
-  const onEdgesChange: OnEdgesChange<LineFlowEdge> = useCallback((changes) => {
-    const selections = [...changes].filter(
-      (change) => change.type === 'select' && !(boxSelecting.current && change.selected)
-    )
-    if (selections.length === 0) return
-    setSelectedLineIds((current) => {
-      const next = new Set(current)
-      for (const change of selections) {
-        if (change.type !== 'select') continue
-        if (change.selected) next.add(change.id)
-        else next.delete(change.id)
-      }
-      return next
-    })
-  }, [])
 
   /** 盤面の中で使っている id（ノードと線） */
   const usedIds = (): Set<string> =>
@@ -432,8 +394,6 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
   )
 
   // 何か選んでいるときは、下のバーをその編集にする
-  const selectedNodes = nodes.filter((node) => node.selected)
-  const selectedLines = lines.filter((line) => selectedLineIds.has(line.id))
   const barSelection: BarSelection | null =
     selectedNodes.length + selectedLines.length === 0
       ? null
@@ -531,7 +491,7 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
     })
     setLines(board.edges)
     const lineIds = new Set(board.edges.map((line) => line.id))
-    setSelectedLineIds((current) => new Set([...current].filter((id) => lineIds.has(id))))
+    keepLinesSelected(lineIds)
   }
 
   // 取り消し・やり直しは 1 つずつ順に行う（続けて押しても順番が入れ替わらないように）
@@ -594,7 +554,7 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
     const lineIds = new Set(deletedEdges.map((edge) => edge.id))
     const attached = (line: Line): boolean => nodeIds.has(line.fromNode) || nodeIds.has(line.toNode)
     setLines((current) => current.filter((line) => !lineIds.has(line.id) && !attached(line)))
-    setSelectedLineIds(new Set())
+    clearLineSelection()
     saveStep([
       ...[...nodeIds].map((id): BoardEdit => ({ type: 'remove-node', id })),
       ...lines
@@ -632,22 +592,8 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
                   onSelectionDrag={(_event, dragged) => frameDrag.move(dragged)}
                   onSelectionDragStop={(_event, dragged) => frameDrag.finish(dragged)}
                   // 四角で選び終えたら、両端とも選んだノードにある線を選ぶ
-                  onSelectionStart={() => {
-                    boxSelecting.current = true
-                  }}
-                  onSelectionEnd={() => {
-                    boxSelecting.current = false
-                    const selected = new Set(selectedNodes.map((node) => node.id))
-                    setSelectedLineIds(
-                      new Set(
-                        lines
-                          .filter(
-                            (line) => selected.has(line.fromNode) && selected.has(line.toNode)
-                          )
-                          .map((line) => line.id)
-                      )
-                    )
-                  }}
+                  onSelectionStart={onSelectionStart}
+                  onSelectionEnd={onSelectionEnd}
                   onDelete={onDelete}
                   // カードか枠の右クリックで、最前面・最背面のメニューを出す
                   onNodeContextMenu={(_event, node) => orderMenu.onNodeContextMenu(node)}

@@ -5,8 +5,9 @@ import type { BoardEntry } from '../board/board-entry'
 
 const PLACEMENT_DIR = '.braincanvas'
 const BOARD_EXTENSION = '.canvas'
-// 中身が多く、盤面を置かないフォルダは中をたどらない
-const SKIPPED_DIRS = new Set(['.git', 'node_modules'])
+// 中身が多く、盤面を置かないフォルダは中をたどらない。
+// .claude は Claude Code の worktree（リポジトリの写し）が入り、同じ盤面が重なって並ぶため
+const SKIPPED_DIRS = new Set(['.git', 'node_modules', '.claude'])
 
 /** root の中の .braincanvas/ をすべて探し、盤面を更新が新しい順に返す */
 export async function findBoards(root: string): Promise<BoardEntry[]> {

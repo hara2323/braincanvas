@@ -201,14 +201,28 @@ export function moveInStack<T>(
   if (to === 'forward' || to === 'backward') {
     return stepInStack(items, moving, to === 'forward', isFrame, overlaps)
   }
-  const result = items.filter((item) => !moving(item))
+  const rest = items.filter((item) => !moving(item))
+  // 一番上は、足すときと同じ位置
+  if (to === 'front') return insertInStack(rest, items.filter(moving), isFrame)
   const frames = items.filter((item) => moving(item) && isFrame(item))
   const cards = items.filter((item) => moving(item) && !isFrame(item))
-  const frameIndex = to === 'front' ? result.findLastIndex(isFrame) + 1 : 0
-  result.splice(frameIndex, 0, ...frames)
+  const result = [...frames, ...rest]
   const firstCard = result.findIndex((item) => !isFrame(item))
-  const cardIndex = to === 'front' || firstCard === -1 ? result.length : firstCard
-  result.splice(cardIndex, 0, ...cards)
+  result.splice(firstCard === -1 ? result.length : firstCard, 0, ...cards)
+  return result
+}
+
+/** 足すノード（added）を並びに入れた並びを返す。枠は最後の枠のすぐ後（枠がなければ先頭）、
+ * カード（枠でないもの）は末尾に、added の順のまま入れる。足したものはそれぞれの種類の中で一番上に出る。
+ * 画面で足す・貼るときも、ファイルに書くときも、この決まりで入れる */
+export function insertInStack<T>(
+  items: readonly T[],
+  added: readonly T[],
+  isFrame: (item: T) => boolean
+): T[] {
+  const result = [...items]
+  result.splice(result.findLastIndex(isFrame) + 1, 0, ...added.filter(isFrame))
+  result.push(...added.filter((item) => !isFrame(item)))
   return result
 }
 
@@ -326,24 +340,19 @@ function applyEdit(json: JsonObject, edit: BoardEdit): BoardEdit[] {
     }
     case 'add-card': {
       if (findNode(edit.id) !== undefined) throw new Error('同じ id のノードがもうある')
-      ensureList('nodes').push({
-        id: edit.id,
-        type: 'text',
-        text: edit.text,
-        ...roundGeometry(edit)
-      })
+      const card = { id: edit.id, type: 'text', text: edit.text, ...roundGeometry(edit) }
+      json.nodes = insertInStack(ensureList('nodes'), [card], isGroupNode)
       return [{ type: 'remove-node', id: edit.id }]
     }
     case 'add-frame': {
       if (findNode(edit.id) !== undefined) throw new Error('同じ id のノードがもうある')
-      const nodes = ensureList('nodes')
-      const lastFrame = nodes.findLastIndex((node) => isObject(node) && node.type === 'group')
-      nodes.splice(lastFrame + 1, 0, {
+      const frame = {
         id: edit.id,
         type: 'group',
         ...(edit.label.trim() === '' ? {} : { label: edit.label }),
         ...roundGeometry(edit)
-      })
+      }
+      json.nodes = insertInStack(ensureList('nodes'), [frame], isGroupNode)
       return [{ type: 'remove-node', id: edit.id }]
     }
     case 'set-frame-label': {
@@ -380,7 +389,7 @@ function applyEdit(json: JsonObject, edit: BoardEdit): BoardEdit[] {
         nodes,
         (node) => isObject(node) && typeof node.id === 'string' && ids.has(node.id),
         edit.to,
-        (node) => isObject(node) && node.type === 'group',
+        isGroupNode,
         (a, b) => {
           const boxA = boxOf(a)
           const boxB = boxOf(b)
@@ -668,4 +677,9 @@ function isFiniteNumber(value: unknown): boolean {
 
 function isObject(value: unknown): value is JsonObject {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/** ファイルの nodes の 1 つが枠（group）か */
+function isGroupNode(node: unknown): boolean {
+  return isObject(node) && node.type === 'group'
 }

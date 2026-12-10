@@ -16,6 +16,7 @@ import { BringToFront, LayerArrowDown, LayerArrowUp, SendToBack } from 'lucide-r
 import {
   boxesOverlap,
   createId,
+  insertInStack,
   moveInStack,
   type BoardEdit,
   type StackMove
@@ -33,6 +34,7 @@ import FrameNode, {
 import LineEdge, { type LineFlowEdge } from '../board-elements/LineEdge'
 import {
   FRAME_Z_INDEX,
+  isFrameNode,
   nodesInside,
   toBoardNode,
   toFlowEdges,
@@ -387,13 +389,13 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
       data: {},
       selected: true
     }
-    setNodes((current) => {
-      const deselected = current.map((node) =>
-        node.selected ? { ...node, selected: false } : node
+    setNodes((current) =>
+      insertInStack(
+        current.map((node) => (node.selected ? { ...node, selected: false } : node)),
+        [frame],
+        isFrameNode
       )
-      const lastFrame = deselected.findLastIndex((node) => node.type === 'frame')
-      return [...deselected.slice(0, lastFrame + 1), frame, ...deselected.slice(lastFrame + 1)]
-    })
+    )
     setSelectedLineIds(new Set())
     setEditingFrameId(id)
     saveStep(
@@ -556,7 +558,7 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
         current,
         (node) => moving.has(node.id),
         to,
-        (node) => node.type === 'frame',
+        isFrameNode,
         (a, b) => boxesOverlap(boxOf(a), boxOf(b))
       )
     )
@@ -598,18 +600,13 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
     const at = pointer.current ?? { x: box.left + box.width / 2, y: box.top + box.height / 2 }
     const placed = placeCopy(copy, screenToFlowPosition(at), usedIds())
     const pasted = toFlowNodes(placed).map((node) => ({ ...node, selected: true }))
-    setNodes((current) => {
-      const deselected = current.map((node) =>
-        node.selected ? { ...node, selected: false } : node
+    setNodes((current) =>
+      insertInStack(
+        current.map((node) => (node.selected ? { ...node, selected: false } : node)),
+        pasted,
+        isFrameNode
       )
-      const lastFrame = deselected.findLastIndex((node) => node.type === 'frame')
-      return [
-        ...deselected.slice(0, lastFrame + 1),
-        ...pasted.filter((node) => node.type === 'frame'),
-        ...deselected.slice(lastFrame + 1),
-        ...pasted.filter((node) => node.type === 'card')
-      ]
-    })
+    )
     setLines((current) => [...current, ...placed.edges])
     setSelectedLineIds(new Set(placed.edges.map((line) => line.id)))
     saveStep(pasteEdits(placed))

@@ -21,6 +21,11 @@ interface Box {
 // 枠は線とカードの下に出す
 export const FRAME_Z_INDEX = -1
 
+/** ノードが枠か（重なりの順の決まりで、枠とカードを分けるのに使う） */
+export function isFrameNode(node: BoardFlowNode): boolean {
+  return node.type === 'frame'
+}
+
 /** 盤面のカードと枠をノードにする。色は盤面の値のまま持ち、出すときに CSS の色にする */
 export function toFlowNodes(board: Board): BoardFlowNode[] {
   return board.nodes.map((node): BoardFlowNode => {

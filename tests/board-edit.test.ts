@@ -3,6 +3,7 @@ import {
   applyBoardEdits,
   applyBoardEditsWithUndo,
   createId,
+  insertInStack,
   moveInStack,
   toBoardEdits,
   type BoardEdit,
@@ -296,6 +297,35 @@ describe('moveInStack', () => {
       'C3',
       'C1'
     ])
+  })
+})
+
+describe('insertInStack', () => {
+  // 名前が F で始まるものを枠とする
+  const isFrame = (item: string): boolean => item.startsWith('F')
+
+  it('枠は最後の枠のすぐ後、カードは末尾に、足す順のまま入る', () => {
+    expect(insertInStack(['F1', 'C1', 'F2', 'C2'], ['C8', 'F8', 'C9', 'F9'], isFrame)).toEqual([
+      'F1',
+      'C1',
+      'F2',
+      'F8',
+      'F9',
+      'C2',
+      'C8',
+      'C9'
+    ])
+  })
+
+  it('枠がなければ、足した枠は先頭に入る', () => {
+    expect(insertInStack(['C1', 'C2'], ['F8'], isFrame)).toEqual(['F8', 'C1', 'C2'])
+    expect(insertInStack([], ['C8', 'F8'], isFrame)).toEqual(['F8', 'C8'])
+  })
+
+  it('元の並びは変えない', () => {
+    const items = ['F1', 'C1']
+    insertInStack(items, ['F8', 'C8'], isFrame)
+    expect(items).toEqual(['F1', 'C1'])
   })
 })
 

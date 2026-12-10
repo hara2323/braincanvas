@@ -19,14 +19,18 @@ import {
   moveInStack,
   type BoardEdit,
   type StackMove
-} from '../../../board/board-edit'
-import { pasteEdits, pickCopy, placeCopy, readCopy, toCopyText } from '../../../board/board-copy'
-import { parseBoard } from '../../../board/board-file'
-import type { CanvasColor, Line, LineEnd } from '../../../board/board-model'
+} from '../../board/board-edit'
+import { pasteEdits, pickCopy, placeCopy, readCopy, toCopyText } from '../../board/board-copy'
+import { parseBoard } from '../../board/board-file'
+import type { CanvasColor, Line, LineEnd } from '../../board/board-model'
 import BottomBar, { type BarSelection } from './BottomBar'
-import CardNode, { type CardFlowNode } from './CardNode'
-import FrameNode, { FRAME_BODY_CLASS, FRAME_LABEL_CLASS, type FrameFlowNode } from './FrameNode'
-import LineEdge, { type LineFlowEdge } from './LineEdge'
+import CardNode, { type CardFlowNode } from '../board-elements/CardNode'
+import FrameNode, {
+  FRAME_BODY_CLASS,
+  FRAME_LABEL_CLASS,
+  type FrameFlowNode
+} from '../board-elements/FrameNode'
+import LineEdge, { type LineFlowEdge } from '../board-elements/LineEdge'
 import {
   FRAME_Z_INDEX,
   nodesInside,
@@ -37,17 +41,17 @@ import {
   type BoardFlowNode
 } from './board-flow'
 import { historyFor } from './board-history'
-import { CardEditingContext } from './card-editing'
-import { FrameEditingContext } from './frame-editing'
-import { SaveGeometryContext } from './geometry-save'
-import { LineEditingContext } from './line-editing'
+import { CardEditingContext } from '../board-elements/card-editing'
+import { FrameEditingContext } from '../board-elements/frame-editing'
+import { SaveGeometryContext } from '../board-elements/geometry-save'
+import { LineEditingContext } from '../board-elements/line-editing'
 import { isMouseWheel } from './scroll-device'
 import {
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,
   ContextMenuTrigger
-} from './ui/ContextMenu'
+} from '../ui/ContextMenu'
 
 const nodeTypes = { card: CardNode, frame: FrameNode }
 const edgeTypes = { line: LineEdge }

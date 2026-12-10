@@ -8,9 +8,9 @@ import {
   StickyNote,
   Trash2
 } from 'lucide-react'
-import type { CanvasColor, Line, LineEnd } from '../../../board/board-model'
-import { PRESET_COLORS } from './canvas-color'
-import { Button } from './ui/Button'
+import type { CanvasColor, Line, LineEnd } from '../../board/board-model'
+import { PRESET_COLORS } from '../board-elements/canvas-color'
+import { Button } from '../ui/Button'
 
 /** 下のバーで直す、選んでいるもの（カード・枠と線）。どちらかに 1 つ以上ある */
 export interface BarSelection {

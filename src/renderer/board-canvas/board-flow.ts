@@ -1,11 +1,11 @@
 // 盤面と React Flow の間の変換
 import { MarkerType } from '@xyflow/react'
-import type { SetGeometryEdit } from '../../../board/board-edit'
-import type { Board, BoardNode, Line, LineSide } from '../../../board/board-model'
-import type { CardFlowNode } from './CardNode'
-import type { FrameFlowNode } from './FrameNode'
-import type { LineFlowEdge } from './LineEdge'
-import { toCssColor } from './canvas-color'
+import type { SetGeometryEdit } from '../../board/board-edit'
+import type { Board, BoardNode, Line, LineSide } from '../../board/board-model'
+import type { CardFlowNode } from '../board-elements/CardNode'
+import type { FrameFlowNode } from '../board-elements/FrameNode'
+import type { LineFlowEdge } from '../board-elements/LineEdge'
+import { toCssColor } from '../board-elements/canvas-color'
 
 export type BoardFlowNode = CardFlowNode | FrameFlowNode
 

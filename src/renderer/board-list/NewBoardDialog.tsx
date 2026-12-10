@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
-import { boardNameProblem } from '../../../board/board-create'
-import type { ChosenFolder, CreatedBoard, OpenedFolder } from '../../../board/board-entry'
-import { Button } from './ui/Button'
+import { boardNameProblem } from '../../board/board-create'
+import type { ChosenFolder, CreatedBoard, OpenedFolder } from '../../board/board-entry'
+import { Button } from '../ui/Button'
 import {
   Dialog,
   DialogClose,
@@ -9,9 +9,9 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle
-} from './ui/Dialog'
-import { Input } from './ui/Input'
-import { Label } from './ui/Label'
+} from '../ui/Dialog'
+import { Input } from '../ui/Input'
+import { Label } from '../ui/Label'
 
 interface NewBoardDialogProps {
   /** 置き場所の初めの値（開いたフォルダからの相対パス。直下なら空） */

@@ -1,8 +1,8 @@
 import { useState } from 'react'
-import type { OpenedFolder } from '../../board/board-entry'
-import BoardCanvas from './components/BoardCanvas'
-import BoardList from './components/BoardList'
-import NewBoardDialog from './components/NewBoardDialog'
+import type { OpenedFolder } from '../board/board-entry'
+import BoardCanvas from './board-canvas/BoardCanvas'
+import BoardList from './board-list/BoardList'
+import NewBoardDialog from './board-list/NewBoardDialog'
 
 // メイン画面：左に盤面の一覧、右に盤面のキャンバス
 function App(): React.JSX.Element {

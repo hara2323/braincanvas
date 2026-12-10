@@ -1,5 +1,5 @@
 // 盤面ごとの取り消し・やり直しの記録。アプリを閉じるまで覚え、盤面を切り替えても残す
-import type { BoardEdit } from '../../../board/board-edit'
+import type { BoardEdit } from '../../board/board-edit'
 
 /** 1 回分の操作。undo はその操作を元に戻す編集で、保存が終わると決まる */
 interface Step {

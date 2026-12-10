@@ -1,7 +1,7 @@
 import { FolderOpen, Plus } from 'lucide-react'
 import { cn } from 'cn'
-import type { OpenedFolder } from '../../../board/board-entry'
-import { Button } from './ui/Button'
+import type { OpenedFolder } from '../../board/board-entry'
+import { Button } from '../ui/Button'
 
 interface BoardListProps {
   folder: OpenedFolder | null

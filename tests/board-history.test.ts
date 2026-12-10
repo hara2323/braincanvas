@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { BoardEdit } from '../src/board/board-edit'
-import { BoardHistory, historyFor } from '../src/renderer/src/components/board-history'
+import { BoardHistory, historyFor } from '../src/renderer/board-canvas/board-history'
 
 // 中身で見分けられる、戻す編集
 const step = (id: string): Promise<BoardEdit[]> => Promise.resolve([{ type: 'remove-node', id }])

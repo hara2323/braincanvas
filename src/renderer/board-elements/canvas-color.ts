@@ -1,4 +1,4 @@
-import type { CanvasColor } from '../../../board/board-model'
+import type { CanvasColor } from '../../board/board-model'
 
 // JSON Canvas のプリセット色は、具体的な色をアプリが決める。Tailwind の 500 番の色に合わせる
 export const PRESET_COLORS = [

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isMouseWheel } from '../src/renderer/src/components/scroll-device'
+import { isMouseWheel } from '../src/renderer/board-canvas/scroll-device'
 
 // この Mac（Electron 44）で実際に届いた値
 describe('isMouseWheel', () => {

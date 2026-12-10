@@ -1,5 +1,5 @@
 import type { BoardEdit } from '../board/board-edit'
-import type { OpenedFolder } from '../board/board-entry'
+import type { ChosenFolder, CreatedBoard, OpenedFolder } from '../board/board-entry'
 
 declare global {
   interface Window {
@@ -8,6 +8,8 @@ declare global {
       openFolder(): Promise<OpenedFolder | null>
       readBoard(path: string): Promise<string>
       editBoard(path: string, edits: BoardEdit[]): Promise<BoardEdit[]>
+      chooseBoardFolder(current: string): Promise<ChosenFolder | null>
+      createBoard(folder: string, name: string): Promise<CreatedBoard>
     }
   }
 }

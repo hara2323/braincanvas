@@ -3,11 +3,20 @@ import { readdir, stat } from 'node:fs/promises'
 import { basename, join, relative } from 'node:path'
 import type { BoardEntry } from '../board/board-entry'
 
-const PLACEMENT_DIR = '.braincanvas'
-const BOARD_EXTENSION = '.canvas'
+export const PLACEMENT_DIR = '.braincanvas'
+export const BOARD_EXTENSION = '.canvas'
 // 中身が多く、盤面を置かないフォルダは中をたどらない。
 // .claude は Claude Code の worktree（リポジトリの写し）が入り、同じ盤面が重なって並ぶため
 const SKIPPED_DIRS = new Set(['.git', 'node_modules', '.claude'])
+
+/** root からの相対パスのフォルダ（直下なら空）が、盤面を探すときにたどる場所か。
+ * たどらないフォルダや置き場所の中に作った盤面は、一覧に出ない */
+export function isSearchedFolder(folder: string): boolean {
+  return folder
+    .split(/[\\/]/)
+    .filter(Boolean)
+    .every((name) => !SKIPPED_DIRS.has(name) && name !== PLACEMENT_DIR)
+}
 
 /** root の中の .braincanvas/ をすべて探し、盤面を更新が新しい順に返す */
 export async function findBoards(root: string): Promise<BoardEntry[]> {

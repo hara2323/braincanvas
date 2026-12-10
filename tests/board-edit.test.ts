@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { applyBoardEdits, createNodeId } from '../src/board/board-edit'
+import { applyBoardEdits, createId } from '../src/board/board-edit'
 
 describe('applyBoardEdits', () => {
   it('位置と大きさだけを整数で書き換え、扱わないノードや項目と書き方は残す', () => {
@@ -69,6 +69,24 @@ describe('applyBoardEdits', () => {
     expect(result.edges.map((line: { id: string }) => line.id)).toEqual(['ca'])
   })
 
+  it('線を足し、端の形とラベルを変える。既定と同じ端の形と空のラベルは項目ごと消す', () => {
+    const source = JSON.stringify({
+      nodes: [],
+      edges: [{ id: 'old', fromNode: 'a', toNode: 'b', toEnd: 'none', label: '前から' }]
+    })
+    const result = applyBoardEdits(source, [
+      { type: 'add-line', id: 'new', fromNode: 'a', toNode: 'c' },
+      { type: 'set-line-ends', id: 'new', fromEnd: 'arrow', toEnd: 'arrow' },
+      { type: 'set-line-label', id: 'new', label: '比べる' },
+      { type: 'set-line-ends', id: 'old', fromEnd: 'none', toEnd: 'arrow' },
+      { type: 'set-line-label', id: 'old', label: '  ' }
+    ])
+    expect(JSON.parse(result).edges).toEqual([
+      { id: 'old', fromNode: 'a', toNode: 'b' },
+      { id: 'new', fromNode: 'a', toNode: 'c', fromEnd: 'arrow', label: '比べる' }
+    ])
+  })
+
   it('もうある id のカードは足さない', () => {
     const source = JSON.stringify({ nodes: [{ id: 'a', type: 'text', text: 'A' }] })
     const edit = { type: 'add-card', id: 'a', text: '', x: 0, y: 0, width: 1, height: 1 } as const
@@ -76,9 +94,9 @@ describe('applyBoardEdits', () => {
   })
 })
 
-describe('createNodeId', () => {
+describe('createId', () => {
   it('16 桁の 16 進数で、使っている id と重ならない', () => {
-    const id = createNodeId(new Set(['0123456789abcdef']))
+    const id = createId(new Set(['0123456789abcdef']))
     expect(id).toMatch(/^[0-9a-f]{16}$/)
     expect(id).not.toBe('0123456789abcdef')
   })

@@ -77,7 +77,8 @@ function CardEditor({ text, onFinish }: CardEditorProps): React.JSX.Element {
       className="nodrag nowheel nopan h-full w-full resize-none bg-transparent font-mono text-[13px] leading-relaxed outline-none"
       onBlur={(event) => onFinish(event.currentTarget.value)}
       onKeyDown={(event) => {
-        if (event.key === 'Escape') event.currentTarget.blur()
+        // 日本語の変換中の Esc は、変換を取り消すのに使う
+        if (event.key === 'Escape' && !event.nativeEvent.isComposing) event.currentTarget.blur()
       }}
     />
   )

@@ -128,3 +128,12 @@
     @apply mx-auto h-auto max-w-full;
   }
 }
+
+/* 線をつなぐ口は、カードや枠にポインタを重ねている間だけ出す。少し大きくしてつまみやすくする。
+   React Flow の CSS は層の外にあるので、上書きするこの規則も層の外に置く */
+.react-flow__node .react-flow__handle {
+  @apply size-2.5 border-2 border-background bg-zinc-500 opacity-0 transition-opacity;
+}
+.react-flow__node:hover .react-flow__handle {
+  @apply opacity-100;
+}

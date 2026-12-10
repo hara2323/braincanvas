@@ -1,6 +1,8 @@
 // 盤面ファイルの書き換え。画面での編集を「どこをどう変えたか」の並びで受け取り、ファイルのその所だけを書き換える。
 // 扱わない種類のノードや知らない項目は、そのまま残す
 
+import type { LineEnd } from './board-model'
+
 type JsonObject = Record<string, unknown>
 
 /** ノードの位置と大きさを変える */
@@ -37,7 +39,42 @@ export interface RemoveNodeEdit {
   id: string
 }
 
-export type BoardEdit = SetGeometryEdit | AddCardEdit | SetTextEdit | RemoveNodeEdit
+/** 線を足す。端の形は JSON Canvas の既定（始まりはなし、終わりは矢印）にする。
+ * 辺は書かず、表示するときに向き合う辺を選ぶ */
+export interface AddLineEdit {
+  type: 'add-line'
+  id: string
+  fromNode: string
+  toNode: string
+}
+
+/** 線の両端の形（矢印かなしか）を変える */
+export interface SetLineEndsEdit {
+  type: 'set-line-ends'
+  id: string
+  fromEnd: LineEnd
+  toEnd: LineEnd
+}
+
+/** 線のラベルを変える。空白だけならラベルを消す */
+export interface SetLineLabelEdit {
+  type: 'set-line-label'
+  id: string
+  label: string
+}
+
+export type BoardEdit =
+  | SetGeometryEdit
+  | AddCardEdit
+  | SetTextEdit
+  | RemoveNodeEdit
+  | AddLineEdit
+  | SetLineEndsEdit
+  | SetLineLabelEdit
+
+// 線の端の形の既定（JSON Canvas）。既定と同じ値は書かずに項目を消す
+const DEFAULT_FROM_END: LineEnd = 'none'
+const DEFAULT_TO_END: LineEnd = 'arrow'
 
 /** 盤面ファイルの文字列に編集を当てた文字列を返す。JSON として読めなければ例外を投げる */
 export function applyBoardEdits(source: string, edits: BoardEdit[]): string {
@@ -46,6 +83,10 @@ export function applyBoardEdits(source: string, edits: BoardEdit[]): string {
   const findNode = (id: string): JsonObject | undefined =>
     Array.isArray(json.nodes)
       ? json.nodes.find((node): node is JsonObject => isObject(node) && node.id === id)
+      : undefined
+  const findLine = (id: string): JsonObject | undefined =>
+    Array.isArray(json.edges)
+      ? json.edges.find((line): line is JsonObject => isObject(line) && line.id === id)
       : undefined
   for (const edit of edits) {
     switch (edit.type) {
@@ -83,6 +124,31 @@ export function applyBoardEdits(source: string, edits: BoardEdit[]): string {
         }
         break
       }
+      case 'add-line': {
+        if (findLine(edit.id) !== undefined) throw new Error('同じ id の線がもうある')
+        if (!Array.isArray(json.edges)) json.edges = []
+        ;(json.edges as unknown[]).push({
+          id: edit.id,
+          fromNode: edit.fromNode,
+          toNode: edit.toNode
+        })
+        break
+      }
+      case 'set-line-ends': {
+        // 見つからない線への編集は捨てる
+        const line = findLine(edit.id)
+        if (line === undefined) break
+        setOrDelete(line, 'fromEnd', edit.fromEnd === DEFAULT_FROM_END ? undefined : edit.fromEnd)
+        setOrDelete(line, 'toEnd', edit.toEnd === DEFAULT_TO_END ? undefined : edit.toEnd)
+        break
+      }
+      case 'set-line-label': {
+        const line = findLine(edit.id)
+        if (line !== undefined) {
+          setOrDelete(line, 'label', edit.label.trim() === '' ? undefined : edit.label)
+        }
+        break
+      }
     }
   }
   return stringifyLike(source, json)
@@ -104,13 +170,26 @@ export function toBoardEdits(value: unknown): BoardEdit[] {
         return { type: 'set-text', id, text: item.text }
       }
       if (item.type === 'remove-node') return { type: 'remove-node', id }
+      if (
+        item.type === 'add-line' &&
+        typeof item.fromNode === 'string' &&
+        typeof item.toNode === 'string'
+      ) {
+        return { type: 'add-line', id, fromNode: item.fromNode, toNode: item.toNode }
+      }
+      if (item.type === 'set-line-ends' && isLineEnd(item.fromEnd) && isLineEnd(item.toEnd)) {
+        return { type: 'set-line-ends', id, fromEnd: item.fromEnd, toEnd: item.toEnd }
+      }
+      if (item.type === 'set-line-label' && typeof item.label === 'string') {
+        return { type: 'set-line-label', id, label: item.label }
+      }
     }
     throw new Error('知らない形の編集')
   })
 }
 
-/** 新しいノードの id。JSON Canvas の見本に合わせて 16 桁の 16 進数にし、使っている id と重ならないものを返す */
-export function createNodeId(usedIds: ReadonlySet<string>): string {
+/** 新しいノードや線の id。JSON Canvas の見本に合わせて 16 桁の 16 進数にし、使っている id と重ならないものを返す */
+export function createId(usedIds: ReadonlySet<string>): string {
   for (;;) {
     const bytes = crypto.getRandomValues(new Uint8Array(8))
     const id = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
@@ -133,6 +212,16 @@ function roundGeometry({ x, y, width, height }: Geometry): Geometry {
     width: Math.round(width),
     height: Math.round(height)
   }
+}
+
+/** 値があれば項目に書き、なければ項目を消す */
+function setOrDelete(target: JsonObject, key: string, value: string | undefined): void {
+  if (value === undefined) delete target[key]
+  else target[key] = value
+}
+
+function isLineEnd(value: unknown): value is LineEnd {
+  return value === 'none' || value === 'arrow'
 }
 
 function hasGeometry(item: JsonObject): boolean {

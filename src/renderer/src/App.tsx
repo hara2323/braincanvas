@@ -16,14 +16,14 @@ function App(): React.JSX.Element {
   }
 
   return (
-    <div className="app">
+    <div className="flex h-full">
       <BoardList
         folder={folder}
         selectedPath={selectedPath}
         onOpenFolder={openFolder}
         onSelect={setSelectedPath}
       />
-      <main className="canvas-area">
+      <main className="min-w-0 flex-1">
         <BoardCanvas />
       </main>
     </div>

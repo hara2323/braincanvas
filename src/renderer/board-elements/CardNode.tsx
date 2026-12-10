@@ -1,4 +1,5 @@
 import { useContext, useEffect, useRef } from 'react'
+import type { MissingGeometry } from '../../board/board-model'
 import { NodeResizer, type Node, type NodeProps } from '@xyflow/react'
 import Markdown, { type Components, type ExtraProps } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -8,8 +9,9 @@ import { CardEditingContext } from './card-editing'
 import { toCssColor, toTint } from './canvas-color'
 import { SaveGeometryContext } from './geometry-save'
 
-/** カード。color は盤面の色（プリセットか "#RRGGBB"） */
-export type CardFlowNode = Node<{ text: string; color?: string }, 'card'>
+/** カード。color は盤面の色（プリセットか "#RRGGBB"）。
+ * missing はファイルに書いていなかった位置と大きさ（アプリが決めて書き戻すまでの印） */
+export type CardFlowNode = Node<{ text: string; color?: string; missing?: MissingGeometry }, 'card'>
 
 // 標準の Markdown に加えて、GitHub 式（表・打ち消し線・チェックリスト・URL の自動リンク）を読む。
 // 生の HTML は文字のまま出す（react-markdown の既定。rehype-raw は使わない）

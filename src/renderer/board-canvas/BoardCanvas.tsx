@@ -12,7 +12,7 @@ import {
 import '@xyflow/react/style.css'
 import { BringToFront, LayerArrowDown, LayerArrowUp, SendToBack } from 'lucide-react'
 import { changedIds } from '../../board/board-diff'
-import { createId, insertInStack, type BoardEdit } from '../../board/board-edit'
+import { createId, insertInStack, type BoardEdit, type Geometry } from '../../board/board-edit'
 import { parseBoard } from '../../board/board-file'
 import type { Board, CanvasColor, Line, LineEnd } from '../../board/board-model'
 import BottomBar, { type BarSelection } from './BottomBar'
@@ -25,6 +25,8 @@ import FrameNode, {
 import LineEdge, { type LineFlowEdge } from '../board-elements/LineEdge'
 import {
   FRAME_Z_INDEX,
+  NEW_CARD_SIZE,
+  NEW_FRAME_SIZE,
   isFrameNode,
   toBoardNode,
   toFlowEdges,
@@ -40,6 +42,7 @@ import { LineEditingContext } from '../board-elements/line-editing'
 import { useBoardClipboard } from './use-board-clipboard'
 import { useBoardSaving } from './use-board-saving'
 import { useBoardSelection } from './use-board-selection'
+import { useCardPlacement } from './use-card-placement'
 import { useChangeGlow } from './use-change-glow'
 import { useFrameDrag } from './use-frame-drag'
 import { useNodeOrderMenu } from './use-node-order-menu'
@@ -58,10 +61,6 @@ const edgeTypes = { line: LineEdge }
 
 /** 足したばかりのカードや枠の操作の目印。続けて書いた中身や名前を、足したのと 1 回分の操作にまとめる */
 const addedKey = (id: string): string => `add:${id}`
-
-// 足したばかりのカードと枠の大きさ
-const NEW_CARD_SIZE = { width: 260, height: 140 }
-const NEW_FRAME_SIZE = { width: 480, height: 320 }
 
 // 線を枠につなぐのは、枠の縁からこの幅（画面の px）までの内側か、枠の名前の上で離したときだけ
 const FRAME_EDGE_MARGIN = 16
@@ -192,11 +191,6 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
   // 外から変わったカード・枠・線は、しばらく光らせる
   const { glowing, glow } = useChangeGlow()
   const shownNodes = useMemo(() => withGlow(nodes, glowing), [nodes, glowing])
-  // 線は、ノードの今の位置から引き直す
-  const edges = useMemo(
-    () => withGlow(toFlowEdges(lines, nodes, selectedLineIds), glowing),
-    [lines, nodes, selectedLineIds, glowing]
-  )
   // 書いている途中のカード、ラベルを書いている途中の線、名前を書いている途中の枠
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editingLineId, setEditingLineId] = useState<string | null>(null)
@@ -216,6 +210,30 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
 
   // ファイルへの保存と、⌘Z で取り消すための記録
   const { saveFailed, markSaveFailed, save, saveEdits, saveStep, history } = useBoardSaving(path)
+
+  /** 今見えている範囲（盤面の座標） */
+  const visibleArea = (): Geometry | undefined => {
+    const rect = flowRef.current?.getBoundingClientRect()
+    if (rect === undefined) return undefined
+    const topLeft = screenToFlowPosition({ x: rect.left, y: rect.top })
+    const bottomRight = screenToFlowPosition({ x: rect.right, y: rect.bottom })
+    return {
+      x: topLeft.x,
+      y: topLeft.y,
+      width: bottomRight.x - topLeft.x,
+      height: bottomRight.y - topLeft.y
+    }
+  }
+  // 位置か大きさの書いていないカード・枠（Claude が座標を書かずに足したもの）を置き、ファイルに書き戻す
+  const unplaced = useCardPlacement({ nodes, setNodes, lines, save, glow, visibleArea })
+  // 線は、ノードの今の位置から引き直す。位置の決まっていない（見えない）ノードにつながる線は出さない
+  const edges = useMemo(() => {
+    const shownLines =
+      unplaced.size === 0
+        ? lines
+        : lines.filter((line) => !unplaced.has(line.fromNode) && !unplaced.has(line.toNode))
+    return withGlow(toFlowEdges(shownLines, nodes, selectedLineIds), glowing)
+  }, [lines, nodes, selectedLineIds, glowing, unplaced])
   // 盤面の中身を画面に出し直す。選んでいたもので残っているものは選んだままにする
   const showBoard = (board: Board): void => {
     setNodes((current) => {

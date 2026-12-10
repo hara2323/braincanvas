@@ -1,12 +1,16 @@
 import { useContext, useEffect, useRef } from 'react'
+import type { MissingGeometry } from '../../board/board-model'
 import { NodeResizer, type Node, type NodeProps } from '@xyflow/react'
 import SideHandles from './SideHandles'
 import { toCssColor, toTint } from './canvas-color'
 import { FrameEditingContext } from './frame-editing'
 import { SaveGeometryContext } from './geometry-save'
 
-/** 枠。color は盤面の色（プリセットか "#RRGGBB"） */
-export type FrameFlowNode = Node<{ label?: string; color?: string }, 'frame'>
+/** 枠。color は盤面の色（プリセットか "#RRGGBB"）。missing はカードと同じ */
+export type FrameFlowNode = Node<
+  { label?: string; color?: string; missing?: MissingGeometry },
+  'frame'
+>
 
 const DEFAULT_COLOR = '#a1a1aa' // 色のない枠は灰色
 

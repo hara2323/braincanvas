@@ -6,9 +6,10 @@ import { toCssColor, toTint } from './canvas-color'
 import { FrameEditingContext } from './frame-editing'
 import { SaveGeometryContext } from './geometry-save'
 
-/** 枠。color は盤面の色（プリセットか "#RRGGBB"）。missing はカードと同じ */
+/** 枠。color は盤面の色（プリセットか "#RRGGBB"）。missing と frame はカードと同じ
+ * （枠の中に枠を入れるのはまだ扱わないので、枠の frame はアプリが消すだけ） */
 export type FrameFlowNode = Node<
-  { label?: string; color?: string; missing?: MissingGeometry },
+  { label?: string; color?: string; missing?: MissingGeometry; frame?: string },
   'frame'
 >
 

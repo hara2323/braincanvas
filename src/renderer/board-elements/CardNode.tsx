@@ -10,8 +10,12 @@ import { toCssColor, toTint } from './canvas-color'
 import { SaveGeometryContext } from './geometry-save'
 
 /** カード。color は盤面の色（プリセットか "#RRGGBB"）。
- * missing はファイルに書いていなかった位置と大きさ（アプリが決めて書き戻すまでの印） */
-export type CardFlowNode = Node<{ text: string; color?: string; missing?: MissingGeometry }, 'card'>
+ * missing はファイルに書いていなかった位置と大きさ（アプリが決めて書き戻すまでの印）。
+ * frame はファイルに書いてあった `"frame"`（入れる枠の id。アプリがその枠の中に置いて消すまでの印） */
+export type CardFlowNode = Node<
+  { text: string; color?: string; missing?: MissingGeometry; frame?: string },
+  'card'
+>
 
 // 標準の Markdown に加えて、GitHub 式（表・打ち消し線・チェックリスト・URL の自動リンク）を読む。
 // 生の HTML は文字のまま出す（react-markdown の既定。rehype-raw は使わない）

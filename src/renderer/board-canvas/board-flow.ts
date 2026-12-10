@@ -53,10 +53,11 @@ export function isFrameNode(node: BoardFlowNode): boolean {
 /** 盤面のカードと枠をノードにする。色は盤面の値のまま持ち、出すときに CSS の色にする。
  * 位置か大きさの書いていないもの（missing）は、アプリが置くまで次のように出す（use-card-placement が置く）。
  * - 大きさがない：カードは幅を足すときと同じにし、高さは決めずに中身の高さを測らせる。枠は足すときと同じ大きさ
- * - 位置がない：見えないようにし、選べず動かせないようにする */
+ * - 位置がない：見えないようにし、選べず動かせないようにする
+ * `"frame"`（入れる枠の id）は data に持たせる（use-card-placement が枠の中に置いて消す） */
 export function toFlowNodes(board: Board): BoardFlowNode[] {
   return board.nodes.map((node): BoardFlowNode => {
-    const { color, missing } = node
+    const { color, missing, frame } = node
     const isFrame = node.type === 'group'
     const size = !missing?.size
       ? { width: node.width, height: node.height }
@@ -74,10 +75,10 @@ export function toFlowNodes(board: Board): BoardFlowNode[] {
         ...common,
         type: 'frame',
         zIndex: FRAME_Z_INDEX,
-        data: { label: node.label, color, missing }
+        data: { label: node.label, color, missing, frame }
       }
     }
-    return { ...common, type: 'card', data: { text: node.text, color, missing } }
+    return { ...common, type: 'card', data: { text: node.text, color, missing, frame } }
   })
 }
 
@@ -90,7 +91,7 @@ const UNPLACED = {
   focusable: false
 } as const
 
-/** 置いたノード。位置と大きさを決め、置くまでの印と出し方を外す */
+/** 置いたノード。位置と大きさを決め、置くまでの印（missing と frame）と出し方を外す */
 export function toPlacedNode(node: BoardFlowNode, box: Box): BoardFlowNode {
   const placed = {
     ...node,
@@ -104,8 +105,8 @@ export function toPlacedNode(node: BoardFlowNode, box: Box): BoardFlowNode {
     focusable: undefined
   }
   return placed.type === 'card'
-    ? { ...placed, data: { ...placed.data, missing: undefined } }
-    : { ...placed, data: { ...placed.data, missing: undefined } }
+    ? { ...placed, data: { ...placed.data, missing: undefined, frame: undefined } }
+    : { ...placed, data: { ...placed.data, missing: undefined, frame: undefined } }
 }
 
 /** ノードを盤面のカードか枠に戻す（toFlowNodes の逆）。位置と大きさは今のもの */

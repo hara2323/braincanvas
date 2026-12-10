@@ -30,6 +30,8 @@ const TaskItemContext = createContext<number | undefined>(undefined)
 
 // チェックリストのチェック欄。押すとカードの中身の [ ] と [x] を入れ替える。
 // 押してもフォーカスを移さない（⌘Z や Delete を盤面に効かせたままにする）。
+// ただし、別のカードなどを書いている途中なら、その欄から外して書き終える（ほかの所を押したときと同じ。
+// 書き終えないと、足したばかりのカードの書いたものと足したことが 1 回分の操作にならない）。
 // ダブルクリックしてもカードを書き始めない
 function TaskCheckbox({ checked }: { checked: boolean }): React.JSX.Element {
   const toggle = useContext(TaskToggleContext)
@@ -39,7 +41,10 @@ function TaskCheckbox({ checked }: { checked: boolean }): React.JSX.Element {
       type="checkbox"
       checked={checked}
       className="nodrag cursor-pointer"
-      onMouseDown={(event) => event.preventDefault()}
+      onMouseDown={(event) => {
+        event.preventDefault()
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+      }}
       onDoubleClick={(event) => event.stopPropagation()}
       onChange={() => {
         if (itemOffset !== undefined) toggle(itemOffset)

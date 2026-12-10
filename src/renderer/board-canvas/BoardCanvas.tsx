@@ -310,8 +310,10 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
     [saveStep]
   )
 
-  // 画面の座標（client）を真ん中にして空のカードを足し、そのまま書き始める。足したカードは一番上に出る
+  // 画面の座標（client）を真ん中にして空のカードを足し、そのまま書き始める。足したカードは一番上に出る。
+  // 盤面を開いていなければ保存先がなく、書いたものが消えるので足さない
   const addCard = (clientX: number, clientY: number): void => {
+    if (path === null) return
     const center = screenToFlowPosition({ x: clientX, y: clientY })
     const id = createId(usedIds())
     const card: CardFlowNode = {
@@ -367,8 +369,10 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
   )
 
   // 画面の座標（client）を真ん中にして枠を足し、そのまま名前を書き始める。
-  // 足した枠は枠の中で一番上（カードより下）に出す。名前を書かずに離れても枠は残す
+  // 足した枠は枠の中で一番上（カードより下）に出す。名前を書かずに離れても枠は残す。
+  // 盤面を開いていなければ足さない（カードと同じ）
   const addFrame = (clientX: number, clientY: number): void => {
+    if (path === null) return
     const center = screenToFlowPosition({ x: clientX, y: clientY })
     const id = createId(usedIds())
     const frame: FrameFlowNode = {
@@ -850,14 +854,17 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
                 >
                   <Background />
                   <Controls showInteractive={false} />
-                  <BottomBar
-                    onAddCard={addCard}
-                    onAddFrame={addFrame}
-                    selection={barSelection}
-                    onSetLineEnds={setLineEnds}
-                    onSetColor={setColor}
-                    onDelete={deleteSelection}
-                  />
+                  {/* 盤面を開いていない間（読み込み中、読めなかったときも）は、足す・直すバーを出さない */}
+                  {path !== null && (
+                    <BottomBar
+                      onAddCard={addCard}
+                      onAddFrame={addFrame}
+                      selection={barSelection}
+                      onSetLineEnds={setLineEnds}
+                      onSetColor={setColor}
+                      onDelete={deleteSelection}
+                    />
+                  )}
                 </ReactFlow>
               </ContextMenuTrigger>
               <ContextMenuContent>

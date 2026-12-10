@@ -13,14 +13,7 @@ import {
 } from '@xyflow/react'
 import '@xyflow/react/style.css'
 import { BringToFront, LayerArrowDown, LayerArrowUp, SendToBack } from 'lucide-react'
-import {
-  boxesOverlap,
-  createId,
-  insertInStack,
-  moveInStack,
-  type BoardEdit,
-  type StackMove
-} from '../../board/board-edit'
+import { createId, insertInStack, type BoardEdit } from '../../board/board-edit'
 import { pasteEdits, pickCopy, placeCopy, readCopy, toCopyText } from '../../board/board-copy'
 import { parseBoard } from '../../board/board-file'
 import type { CanvasColor, Line, LineEnd } from '../../board/board-model'
@@ -49,6 +42,7 @@ import { FrameEditingContext } from '../board-elements/frame-editing'
 import { SaveGeometryContext } from '../board-elements/geometry-save'
 import { LineEditingContext } from '../board-elements/line-editing'
 import { useFrameDrag } from './use-frame-drag'
+import { useNodeOrderMenu } from './use-node-order-menu'
 import { MAX_ZOOM, MIN_ZOOM, useWheelZoom } from './use-wheel-zoom'
 import {
   ContextMenu,
@@ -183,9 +177,6 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
   const [editingFrameId, setEditingFrameId] = useState<string | null>(null)
   // 空いている所からドラッグして、四角で選んでいる途中か
   const boxSelecting = useRef(false)
-  // 右クリックのメニューを当てるノード。右クリックしたときに覚え（pending）、メニューが開いたら移す
-  const pendingMenuIds = useRef<string[]>([])
-  const [menuNodeIds, setMenuNodeIds] = useState<string[]>([])
   // 足したばかりで、まだ書き終えていないカード。空のまま書き終えたら消す
   const justAddedId = useRef<string | null>(null)
   const { screenToFlowPosition, deleteElements } = useReactFlow<BoardFlowNode, LineFlowEdge>()
@@ -475,25 +466,8 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
     })
   }
 
-  // 重なりの順で、ノードを一番上・1 つ上・1 つ下・一番下に移す（枠は枠どうし、カードはカードどうしの中で）
-  const moveNodes = (ids: string[], to: StackMove): void => {
-    const moving = new Set(ids)
-    const boxOf = (node: BoardFlowNode): Parameters<typeof boxesOverlap>[0] => ({
-      ...node.position,
-      width: node.width ?? 0,
-      height: node.height ?? 0
-    })
-    setNodes((current) =>
-      moveInStack(
-        current,
-        (node) => moving.has(node.id),
-        to,
-        isFrameNode,
-        (a, b) => boxesOverlap(boxOf(a), boxOf(b))
-      )
-    )
-    saveStep([{ type: 'move-nodes', ids, to }])
-  }
+  // カードと枠の右クリックのメニュー（重なりの順）
+  const orderMenu = useNodeOrderMenu(selectedNodes, selectOnly, setNodes, saveStep)
 
   // コピー（⌘C）：選んでいるカードと枠に、選んだ枠の中にすっかり入っているものを足し、両端とも入っている線と一緒に
   // JSON Canvas の形でクリップボードに書く。コピーしたノードの id を返す。
@@ -607,17 +581,6 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [])
 
-  // カードか枠を右クリックしたら、メニューを当てるノードを覚える。選んでいるものを右クリックしたら選んでいるもの全部、
-  // 選んでいないものを右クリックしたら、それだけを選んで当てる
-  const onNodeContextMenu = (node: BoardFlowNode): void => {
-    if (node.selected === true) {
-      pendingMenuIds.current = selectedNodes.map((selected) => selected.id)
-      return
-    }
-    selectOnly([node.id])
-    pendingMenuIds.current = [node.id]
-  }
-
   // ノードや線が消えたら、ファイルからも消す。枠を消しても中のノードは残す。
   // 消したノードにつながる線は、ノードと一緒に消える
   const onDelete = ({
@@ -646,18 +609,7 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
         <LineEditingContext value={lineEditing}>
           <FrameEditingContext value={frameEditing}>
             {/* 右クリックのメニュー。カードか枠の上で右クリックしたときだけ開く（線や空いている所では開かない） */}
-            <ContextMenu
-              onOpenChange={(open, details) => {
-                if (!open) return
-                const ids = pendingMenuIds.current
-                pendingMenuIds.current = []
-                if (ids.length === 0) {
-                  details.cancel()
-                  return
-                }
-                setMenuNodeIds(ids)
-              }}
-            >
+            <ContextMenu onOpenChange={orderMenu.onOpenChange}>
               <ContextMenuTrigger className="h-full w-full">
                 <ReactFlow
                   ref={flowRef}
@@ -698,10 +650,10 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
                   }}
                   onDelete={onDelete}
                   // カードか枠の右クリックで、最前面・最背面のメニューを出す
-                  onNodeContextMenu={(_event, node) => onNodeContextMenu(node)}
-                  onSelectionContextMenu={(_event, selected) => {
-                    pendingMenuIds.current = selected.map((node) => node.id)
-                  }}
+                  onNodeContextMenu={(_event, node) => orderMenu.onNodeContextMenu(node)}
+                  onSelectionContextMenu={(_event, selected) =>
+                    orderMenu.onSelectionContextMenu(selected)
+                  }
                   // カードをダブルクリックすると書き始める。枠の名前の上なら名前を書き始め、
                   // 枠の中の空いている所なら、そこにカードを足す
                   onNodeDoubleClick={(event, node) => {
@@ -778,17 +730,17 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
                 </ReactFlow>
               </ContextMenuTrigger>
               <ContextMenuContent>
-                <ContextMenuItem onClick={() => moveNodes(menuNodeIds, 'front')}>
+                <ContextMenuItem onClick={() => orderMenu.moveTo('front')}>
                   <BringToFront />
                   最前面へ
                 </ContextMenuItem>
-                <ContextMenuItem onClick={() => moveNodes(menuNodeIds, 'forward')}>
+                <ContextMenuItem onClick={() => orderMenu.moveTo('forward')}>
                   <LayerArrowUp />1 つ前面へ
                 </ContextMenuItem>
-                <ContextMenuItem onClick={() => moveNodes(menuNodeIds, 'backward')}>
+                <ContextMenuItem onClick={() => orderMenu.moveTo('backward')}>
                   <LayerArrowDown />1 つ背面へ
                 </ContextMenuItem>
-                <ContextMenuItem onClick={() => moveNodes(menuNodeIds, 'back')}>
+                <ContextMenuItem onClick={() => orderMenu.moveTo('back')}>
                   <SendToBack />
                   最背面へ
                 </ContextMenuItem>

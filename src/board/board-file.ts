@@ -1,0 +1,89 @@
+// 盤面ファイル（JSON Canvas 1.0）の読み込み。今は表示に要るものだけを読み、細かい確かめは後で足す
+
+import type { Board, BoardNode, CanvasColor, Line, LineEnd, LineSide } from './board-model'
+
+type JsonObject = Record<string, unknown>
+
+const SIDES: readonly string[] = ['top', 'right', 'bottom', 'left']
+
+/** 盤面ファイルの文字列を盤面にする。JSON として読めなければ例外を投げる */
+export function parseBoard(source: string): Board {
+  const json: unknown = JSON.parse(source)
+  const rawNodes = isObject(json) && Array.isArray(json.nodes) ? json.nodes : []
+  const rawEdges = isObject(json) && Array.isArray(json.edges) ? json.edges : []
+  const nodes = rawNodes.flatMap(toNode)
+  // 読んだノード同士をつなぐ線だけを残す（まだ扱わない種類のノードにつながる線は出さない）
+  const nodeIds = new Set(nodes.map((node) => node.id))
+  const edges = rawEdges
+    .flatMap(toLine)
+    .filter((line) => nodeIds.has(line.fromNode) && nodeIds.has(line.toNode))
+  return { nodes, edges }
+}
+
+/** 今扱うのはカード（text）と枠（group）だけ。それ以外の種類はまだ読まない */
+function toNode(value: unknown): BoardNode[] {
+  if (!isObject(value)) return []
+  const base = {
+    id: String(value.id),
+    x: toNumber(value.x, 0),
+    y: toNumber(value.y, 0),
+    width: toNumber(value.width, 250),
+    height: toNumber(value.height, 120),
+    ...optional('color', toColor(value.color))
+  }
+  if (value.type === 'text') {
+    return [{ ...base, type: 'text', text: typeof value.text === 'string' ? value.text : '' }]
+  }
+  if (value.type === 'group') {
+    return [{ ...base, type: 'group', ...optional('label', toText(value.label)) }]
+  }
+  return []
+}
+
+function toLine(value: unknown): Line[] {
+  if (!isObject(value)) return []
+  return [
+    {
+      id: String(value.id),
+      fromNode: String(value.fromNode),
+      ...optional('fromSide', toSide(value.fromSide)),
+      fromEnd: toEnd(value.fromEnd, 'none'),
+      toNode: String(value.toNode),
+      ...optional('toSide', toSide(value.toSide)),
+      toEnd: toEnd(value.toEnd, 'arrow'),
+      ...optional('color', toColor(value.color)),
+      ...optional('label', toText(value.label))
+    }
+  ]
+}
+
+/** 値があるときだけ項目を足す（ないときは項目ごと省く） */
+function optional<K extends string, V>(key: K, value: V | undefined): { [P in K]?: V } {
+  return value === undefined ? {} : ({ [key]: value } as { [P in K]: V })
+}
+
+function toNumber(value: unknown, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.round(value) : fallback
+}
+
+function toText(value: unknown): string | undefined {
+  return typeof value === 'string' && value !== '' ? value : undefined
+}
+
+function toSide(value: unknown): LineSide | undefined {
+  return typeof value === 'string' && SIDES.includes(value) ? (value as LineSide) : undefined
+}
+
+function toEnd(value: unknown, fallback: LineEnd): LineEnd {
+  return value === 'none' || value === 'arrow' ? value : fallback
+}
+
+/** プリセット（"1"〜"6"）か "#RRGGBB" の色だけを受け取る */
+function toColor(value: unknown): CanvasColor | undefined {
+  if (typeof value !== 'string') return undefined
+  return /^[1-6]$/.test(value) || /^#[0-9a-fA-F]{6}$/.test(value) ? value : undefined
+}
+
+function isObject(value: unknown): value is JsonObject {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}

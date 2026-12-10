@@ -28,7 +28,10 @@
     "@xyflow/react": "13.0.3",
     "class-variance-authority": "0.7.1",
     "cn": "0.5.2",
-    "lucide-react": "1.85.0"
+    "lucide-react": "1.85.0",
+    "mermaid": "12.4.1",
+    "react-markdown": "10.1.0",
+    "remark-gfm": "4.0.1"
   },
   "devDependencies": {
     "@electron-toolkit/eslint-config-prettier": "3.0.1",
@@ -58,6 +61,9 @@
     "@types/d3-selection": "3.0.13",
     "@babel/runtime": "8.1.4",
     "enhanced-resolve": "5.27.1",
-    "tapable": "2.3.4"
+    "tapable": "2.3.4",
+    "mdast-util-to-markdown": "2.2.5",
+    "cytoscape": "3.35.0",
+    "@iconify/utils": "3.1.7"
   }
 }

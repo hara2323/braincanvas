@@ -24,7 +24,7 @@ function App(): React.JSX.Element {
         onSelect={setSelectedPath}
       />
       <main className="min-w-0 flex-1">
-        <BoardCanvas />
+        <BoardCanvas boardPath={selectedPath} />
       </main>
     </div>
   )

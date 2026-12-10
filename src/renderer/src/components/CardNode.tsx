@@ -1,6 +1,7 @@
 import type { Node, NodeProps } from '@xyflow/react'
-import Markdown, { type Components } from 'react-markdown'
+import Markdown, { type Components, type ExtraProps } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import MermaidDiagram from './MermaidDiagram'
 import SideHandles from './SideHandles'
 import { toTint } from './canvas-color'
 
@@ -20,7 +21,21 @@ const components: Components = {
       </a>
     ) : (
       <span title={title}>{children}</span>
-    )
+    ),
+  // 言語が mermaid のコードブロックは図にする。ほかのコードブロックはそのまま出す
+  pre: ({ node, children }) => {
+    const source = mermaidSource(node)
+    return source === null ? <pre>{children}</pre> : <MermaidDiagram source={source} />
+  }
+}
+
+/** ```mermaid のコードブロックなら中身の文字を返す。違えば null */
+function mermaidSource(node: ExtraProps['node']): string | null {
+  const code = node?.children[0]
+  if (code?.type !== 'element' || code.tagName !== 'code') return null
+  const className = code.properties.className
+  if (!Array.isArray(className) || !className.includes('language-mermaid')) return null
+  return code.children.map((child) => (child.type === 'text' ? child.value : '')).join('')
 }
 
 /** 外のブラウザで開ける URL（http と https）か。相対パスや空は false */

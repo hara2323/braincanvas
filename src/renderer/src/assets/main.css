@@ -123,4 +123,8 @@
   .card-markdown hr {
     @apply border-t;
   }
+  /* Mermaid の図はカードの幅に収める */
+  .card-markdown .mermaid-diagram svg {
+    @apply mx-auto h-auto max-w-full;
+  }
 }

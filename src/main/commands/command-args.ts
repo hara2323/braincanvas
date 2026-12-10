@@ -1,0 +1,74 @@
+// コマンド（bin/braincanvas）から、窓を出さずに盤面を扱う起動の引数。
+// `braincanvas <コマンド> <盤面ファイル> [オプション]` の形で、アプリには `<コマンド> ...` がそのまま渡る
+
+/** 盤面を撮る頼み。`braincanvas shot <盤面ファイル> [--frame <枠の名前か id>] [--out <フォルダ>]` */
+export interface ShotRequest {
+  command: 'shot'
+  /** 盤面ファイルのパス（コマンドが絶対パスにして渡す） */
+  board: string
+  /** 撮る枠の名前か id。なければ盤面全体 */
+  frame?: string
+  /** 画像を書くフォルダ。なければ OS の一時フォルダ */
+  out?: string
+}
+
+export type CommandRequest = ShotRequest
+
+export type CommandArgs = { ok: true; request: CommandRequest } | { ok: false; error: string }
+
+type CommandName = CommandRequest['command']
+
+/** コマンドごとの、値をとるオプション */
+const VALUE_OPTIONS: Record<CommandName, readonly string[]> = {
+  shot: ['--frame', '--out']
+}
+
+function isCommandName(value: string): value is CommandName {
+  return Object.hasOwn(VALUE_OPTIONS, value)
+}
+
+/**
+ * 起動の引数から、コマンドの頼みを取り出す。コマンドの起動でなければ null。
+ * argv は process.argv、defaultApp は process.defaultApp（`electron <入口>` で起動したときは true で、
+ * 入口が 2 番目に入る）。最初の `-` で始まらない引数がコマンドの名前なら、コマンドの起動とする
+ * （フォルダを開く起動では、コマンドがフォルダを絶対パスにして渡すので、コマンドの名前にはならない）。
+ * コマンドのオプションのほかの `-` で始まる引数は、Chromium のものとみなして飛ばす
+ */
+export function readCommandArgs(argv: readonly string[], defaultApp: boolean): CommandArgs | null {
+  const args = argv.slice(defaultApp ? 2 : 1)
+  const start = args.findIndex((arg) => !arg.startsWith('-'))
+  const name = args[start]
+  if (start < 0 || !isCommandName(name)) return null
+  const positional: string[] = []
+  const values: Record<string, string> = {}
+  const rest = args.slice(start + 1)
+  for (let i = 0; i < rest.length; i++) {
+    const arg = rest[i]
+    if (VALUE_OPTIONS[name].includes(arg)) {
+      const value = rest[i + 1]
+      if (value === undefined || value === '') {
+        return { ok: false, error: `${arg} の後に値がありません` }
+      }
+      values[arg] = value
+      i++
+    } else if (!arg.startsWith('-')) {
+      positional.push(arg)
+    }
+  }
+  if (positional.length === 0) return { ok: false, error: '盤面ファイルを指定してください' }
+  if (positional.length > 1) {
+    return { ok: false, error: `盤面ファイルは 1 つだけ指定してください: ${positional.join(' ')}` }
+  }
+  const board = positional[0]
+  const optional = (key: string, option: string): Record<string, string> =>
+    values[option] === undefined ? {} : { [key]: values[option] }
+  return {
+    ok: true,
+    request: {
+      command: 'shot',
+      board,
+      ...optional('frame', '--frame'),
+      ...optional('out', '--out')
+    }
+  }
+}

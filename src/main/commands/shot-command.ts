@@ -1,10 +1,11 @@
-import { app, ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
+import { ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
-import { parseBoard } from '../board/board-file'
-import { describeRegion, planShots, type ShotJob, type ShotRegion } from '../board/shot-plan'
-import type { ShotRequest } from './shot-args'
+import { parseBoard } from '../../board/board-file'
+import { describeRegion, planShots, type ShotJob, type ShotRegion } from '../../board/shot-plan'
+import type { ShotRequest } from './command-args'
+import { finishCommand } from './command-output'
 
 // 撮り終えるまでの時間の上限。超えたら、わけを出して終える
 const SHOT_TIMEOUT_MS = 60_000
@@ -30,7 +31,7 @@ export async function runShot(
   try {
     text = await readFile(boardPath, 'utf8')
   } catch {
-    return finish(1, `盤面ファイルを読めません: ${boardPath}`)
+    return finishCommand(1, `盤面ファイルを読めません: ${boardPath}`)
   }
   let planned: ReturnType<typeof planShots>
   try {
@@ -39,9 +40,9 @@ export async function runShot(
       request.frame === undefined ? {} : { frame: request.frame }
     )
   } catch {
-    return finish(1, `盤面ファイルが JSON として読めません: ${boardPath}`)
+    return finishCommand(1, `盤面ファイルが JSON として読めません: ${boardPath}`)
   }
-  if (!planned.ok) return finish(1, planned.error)
+  if (!planned.ok) return finishCommand(1, planned.error)
   const { regions, unplaced } = planned.plan
 
   // 撮るたびに新しいフォルダに書く（前に撮った画像と混ざらないように）。
@@ -55,7 +56,7 @@ export async function runShot(
       join(base, `${basename(boardPath, '.canvas')}-${timestamp(new Date())}-`)
     )
   } catch {
-    return finish(1, `画像を書くフォルダを作れません: ${base}`)
+    return finishCommand(1, `画像を書くフォルダを作れません: ${base}`)
   }
 
   const taken: Taken[] = []
@@ -63,7 +64,7 @@ export async function runShot(
   const fromShotWindow = (event: IpcMainInvokeEvent): boolean =>
     window !== null && event.sender === window.webContents
   const timer = setTimeout(
-    () => finish(1, `${SHOT_TIMEOUT_MS / 1000} 秒以内に撮り終えませんでした`),
+    () => finishCommand(1, `${SHOT_TIMEOUT_MS / 1000} 秒以内に撮り終えませんでした`),
     SHOT_TIMEOUT_MS
   )
 
@@ -88,21 +89,23 @@ export async function runShot(
   ipcMain.handle('shot-done', (event): void => {
     if (!fromShotWindow(event)) return
     clearTimeout(timer)
-    finish(0, null, report(boardPath, taken, unplaced))
+    finishCommand(0, null, report(boardPath, taken, unplaced))
   })
   ipcMain.handle('shot-fail', (event, message: unknown): void => {
     if (!fromShotWindow(event)) return
     clearTimeout(timer)
-    finish(1, `撮れませんでした: ${String(message)}`)
+    finishCommand(1, `撮れませんでした: ${String(message)}`)
   })
 
   const width = Math.max(...regions.map((region) => region.pixelWidth))
   const height = Math.max(...regions.map((region) => region.pixelHeight))
   window = openWindow(width, height)
   window.webContents.on('did-fail-load', (_event, _code, description) =>
-    finish(1, `撮るための画面を開けません: ${description}`)
+    finishCommand(1, `撮るための画面を開けません: ${description}`)
   )
-  window.webContents.on('render-process-gone', () => finish(1, '撮るための画面が止まりました'))
+  window.webContents.on('render-process-gone', () =>
+    finishCommand(1, '撮るための画面が止まりました')
+  )
 }
 
 /** 撮った画像の一覧。1 枚ごとに、パス・何を撮ったか・大きさ・トークンの目安を出す */
@@ -119,18 +122,6 @@ function report(boardPath: string, taken: readonly Taken[], unplaced: number): s
     )
   }
   return lines.join('\n') + '\n'
-}
-
-// 終え始めたか（時間切れと撮り終えたのが重なっても、出すのは 1 回だけ）
-let finishing = false
-
-/** 結果かわけを出してから、アプリを終える。出し終える前に終えると、パイプでは出力が欠けるため、書き終えるのを待つ */
-function finish(code: number, error: string | null, output = ''): void {
-  if (finishing) return
-  finishing = true
-  const stream = error === null ? process.stdout : process.stderr
-  const text = error === null ? output : `braincanvas: ${error}\n`
-  stream.write(text, () => app.exit(code))
 }
 
 /** フォルダの名前に使う日時（20261211-021530） */

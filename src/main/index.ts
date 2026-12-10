@@ -8,17 +8,17 @@ import type { ChosenFolder, CreatedBoard, OpenedFolder } from '../board/board-en
 import { toBoardEdits, type EditResult } from '../board/board-edit'
 import { createBoardFile, toBoardFolder } from './board-creator'
 import { findBoards } from './board-search'
-import { runShot } from './board-shot'
 import { BoardSync, type ShownBoard } from './board-sync'
+import { readCommandArgs, type CommandRequest } from './commands/command-args'
+import { runShot } from './commands/shot-command'
 import { launchFolderArg, readLaunchFolder } from './launch-folder'
-import { readShotArgs } from './shot-args'
 
-// 盤面を撮る起動（braincanvas shot）か。撮る起動では窓を出さずに撮って終える
-const shotArgs = readShotArgs(process.argv, Boolean(process.defaultApp))
-if (shotArgs !== null) {
-  // 開いているアプリの保存先（OS ごとのアプリ用の場所）に触れないよう、一時フォルダの中の撮る起動用の場所を使う。
-  // Chromium は終えるときにもここへ書くので、起動ごとに分けると片付けられずに増える。撮る起動で 1 つを使い回す
-  app.setPath('userData', join(tmpdir(), 'braincanvas-shot'))
+// コマンドの起動（braincanvas shot など）か。コマンドの起動では窓を出さずに盤面を扱って終える
+const commandArgs = readCommandArgs(process.argv, Boolean(process.defaultApp))
+if (commandArgs !== null) {
+  // 開いているアプリの保存先（OS ごとのアプリ用の場所）に触れないよう、一時フォルダの中のコマンド用の場所を使う。
+  // Chromium は終えるときにもここへ書くので、起動ごとに分けると片付けられずに増える。コマンドの起動で 1 つを使い回す
+  app.setPath('userData', join(tmpdir(), 'braincanvas-cli'))
 }
 
 // 今開いているフォルダで見つけた盤面。画面から読めるのはここにある盤面だけ
@@ -110,6 +110,15 @@ function openShotWindow(width: number, height: number): BrowserWindow {
   return window
 }
 
+/** コマンドを動かす。どのコマンドも、終えるときに結果かわけを出してアプリを終える */
+function runCommand(request: CommandRequest): void {
+  switch (request.command) {
+    case 'shot':
+      void runShot(request, openShotWindow)
+      return
+  }
+}
+
 /** 外のブラウザで開いてよい URL（http と https）か */
 function isWebUrl(url: string): boolean {
   try {
@@ -124,14 +133,14 @@ function isWebUrl(url: string): boolean {
 // initialization and is ready to create browser windows.
 // Some APIs can only be used after this event occurs.
 app.whenReady().then(() => {
-  // 盤面を撮る起動では、窓を出さずに撮って終える（Mac の Dock にも出さない）
-  if (shotArgs !== null) {
+  // コマンドの起動では、窓を出さずに盤面を扱って終える（Mac の Dock にも出さない）
+  if (commandArgs !== null) {
     app.dock?.hide()
-    if (!shotArgs.ok) {
-      process.stderr.write(`braincanvas: ${shotArgs.error}\n`, () => app.exit(2))
+    if (!commandArgs.ok) {
+      process.stderr.write(`braincanvas: ${commandArgs.error}\n`, () => app.exit(2))
       return
     }
-    void runShot(shotArgs.request, openShotWindow)
+    runCommand(commandArgs.request)
     return
   }
 
@@ -266,14 +275,14 @@ app.whenReady().then(() => {
 // コマンドから起動したアプリは、Mac でも窓を閉じたら終わる。起動するたびに別のアプリとして動くため、
 // 残ると Dock に並び続け、コマンドもビルドし直さなくなる
 const launchedWithFolder =
-  shotArgs === null && launchFolderArg(process.argv, Boolean(process.defaultApp)) !== null
+  commandArgs === null && launchFolderArg(process.argv, Boolean(process.defaultApp)) !== null
 
 // Quit when all windows are closed, except on macOS. There, it's common
 // for applications and their menu bar to stay active until the user quits
 // explicitly with Cmd + Q.
-// 盤面を撮る起動は、撮り終えたときに自分で終える
+// コマンドの起動は、終えるときに自分で終える
 app.on('window-all-closed', () => {
-  if (shotArgs !== null) return
+  if (commandArgs !== null) return
   if (process.platform !== 'darwin' || launchedWithFolder) {
     app.quit()
   }

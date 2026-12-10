@@ -20,10 +20,10 @@ script=$(readlink -f "${BASH_SOURCE[0]}")
 repo=$(cd "$(dirname "$script")/.." && pwd)
 # 開発用（npm run dev・npm run build）の out/main などとは分けて置く。同時に使っても上書きしない
 out="$repo/out/launcher"
-# 撮るときのビルドは、さらに分けて置く。アプリを開いたままでもビルドし直せるように
-shot_out="$repo/out/shot"
+# コマンド（shot など）のビルドは、さらに分けて置く。アプリを開いたままでもビルドし直せるように
+cli_out="$repo/out/cli"
 
-# dir のビルドで動いているアプリか撮っている途中の起動があるか。Electron の起動の引数で探す
+# dir のビルドで動いているアプリか、途中のコマンドの起動があるか。Electron の起動の引数で探す
 # （[Ee] と書くのは、同時に動いているほかの pgrep の引数そのものに当たらないようにするため）
 running() {
   pgrep -f "[Ee]lectron $1" > /dev/null
@@ -72,25 +72,27 @@ stale() {
 
 electron=$(cd "$repo" && node -p "require('electron')")
 
-# 盤面を撮る。毎回ビルドすると遅いので、ビルドがないか古いときだけビルドし直す
-# （ほかの撮っている途中の起動があれば、ビルドし直さない。同時にビルドし直すときは 1 つだけがビルドする）。
+# 窓を出さずに盤面を扱うコマンド。毎回ビルドすると遅いので、ビルドがないか古いときだけビルドし直す
+# （ほかの途中のコマンドの起動があれば、ビルドし直さない。同時にビルドし直すときは 1 つだけがビルドする）。
 # 引数はそのままアプリに渡す（相対パスは、ここで今いるフォルダからとして読む）
-if [ "${1:-}" = "shot" ]; then
-  case "${2:-}" in
-    "" | -h | --help)
-      usage
-      [ -n "${2:-}" ] && exit 0 || exit 2
-      ;;
-  esac
-  if stale "$shot_out"; then
-    if running "$shot_out"; then
-      echo "braincanvas: ほかに撮っている途中の起動があるため、前のビルドのまま撮ります" >&2
-    else
-      build_once "$shot_out"
+case "${1:-}" in
+  shot)
+    case "${2:-}" in
+      "" | -h | --help)
+        usage
+        [ -n "${2:-}" ] && exit 0 || exit 2
+        ;;
+    esac
+    if stale "$cli_out"; then
+      if running "$cli_out"; then
+        echo "braincanvas: ほかに途中のコマンドの起動があるため、前のビルドのまま動かします" >&2
+      else
+        build_once "$cli_out"
+      fi
     fi
-  fi
-  exec "$electron" "$shot_out" "$@"
-fi
+    exec "$electron" "$cli_out" "$@"
+    ;;
+esac
 
 case "${1:-}" in
   -h | --help)

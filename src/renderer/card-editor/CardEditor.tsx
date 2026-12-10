@@ -6,6 +6,7 @@ import { indentUnit } from '@codemirror/language'
 import { EditorState, type Extension } from '@codemirror/state'
 import { EditorView, keymap } from '@codemirror/view'
 import { editorLook } from './editor-look'
+import { markdownFormatKeymap } from './markdown-commands'
 
 interface CardEditorProps {
   text: string
@@ -32,7 +33,13 @@ function cardEditorExtensions(): Extension {
     EditorState.languageData.of(() => [{ closeBrackets: { brackets: CLOSE_BRACKETS } }]),
     indentUnit.of(INDENT),
     EditorView.lineWrapping,
-    keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...historyKeymap, indentWithTab]),
+    keymap.of([
+      ...markdownFormatKeymap,
+      ...closeBracketsKeymap,
+      ...defaultKeymap,
+      ...historyKeymap,
+      indentWithTab
+    ]),
     editorLook,
     EditorView.contentAttributes.of({ 'aria-label': 'カードの中身（Markdown）' })
   ]

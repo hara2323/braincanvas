@@ -40,6 +40,7 @@ import {
   toFlowEdges,
   toFlowNodes,
   toGeometryEdit,
+  withSelection,
   type BoardFlowNode
 } from './board-flow'
 import { historyFor } from './board-history'
@@ -240,13 +241,16 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
     return () => flow.removeEventListener('wheel', onWheel, { capture: true })
   }, [getViewport, setViewport])
 
-  // 選んだものを全部外す。下のバーは「足す」に戻る
-  const clearSelection = useCallback(() => {
-    setNodes((current) =>
-      current.map((node) => (node.selected ? { ...node, selected: false } : node))
-    )
-    setSelectedLineIds(new Set())
-  }, [setNodes])
+  // nodeIds のノードと lineIds の線だけを選ぶ。下のバーはその編集になり、何も選ばなければ「足す」に戻る
+  const selectOnly = useCallback(
+    (nodeIds: Iterable<string> = [], lineIds: Iterable<string> = []) => {
+      const ids = new Set(nodeIds)
+      setNodes((current) => withSelection(current, ids))
+      setSelectedLineIds(new Set(lineIds))
+    },
+    [setNodes]
+  )
+  const clearSelection = useCallback(() => selectOnly(), [selectOnly])
 
   // Esc で選んだものを外す。書いている途中の欄の Esc は、その欄が受ける
   useEffect(() => {
@@ -312,6 +316,23 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
     [saveStep]
   )
 
+  // 足したノードと線を画面に出して、足したものだけを選び、自分の操作として保存する。
+  // ノードは重なりの順の決まりどおりに入れる（枠は最後の枠のすぐ後、カードは末尾）
+  const addElements = (
+    addedNodes: BoardFlowNode[],
+    addedLines: Line[],
+    edits: BoardEdit[],
+    key?: string
+  ): void => {
+    setNodes((current) => insertInStack(current, addedNodes, isFrameNode))
+    setLines((current) => [...current, ...addedLines])
+    selectOnly(
+      addedNodes.map((node) => node.id),
+      addedLines.map((line) => line.id)
+    )
+    saveStep(edits, key)
+  }
+
   // 画面の座標（client）を真ん中にして空のカードを足し、そのまま書き始める。足したカードは一番上に出る。
   // 盤面を開いていなければ保存先がなく、書いたものが消えるので足さない
   const addCard = (clientX: number, clientY: number): void => {
@@ -326,17 +347,16 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
         y: Math.round(center.y - NEW_CARD_SIZE.height / 2)
       },
       ...NEW_CARD_SIZE,
-      data: { text: '' },
-      selected: true
+      data: { text: '' }
     }
-    setNodes((current) => [
-      ...current.map((node) => (node.selected ? { ...node, selected: false } : node)),
-      card
-    ])
-    setSelectedLineIds(new Set())
+    addElements(
+      [card],
+      [],
+      [{ type: 'add-card', id, text: '', ...card.position, ...NEW_CARD_SIZE }],
+      addedKey(id)
+    )
     setEditingId(id)
     justAddedId.current = id
-    saveStep([{ type: 'add-card', id, text: '', ...card.position, ...NEW_CARD_SIZE }], addedKey(id))
   }
 
   // 書き終えたら表示に戻し、中身が変わっていれば保存する。足したばかりのカードが空のままなら消す。
@@ -386,22 +406,15 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
       },
       ...NEW_FRAME_SIZE,
       zIndex: FRAME_Z_INDEX,
-      data: {},
-      selected: true
+      data: {}
     }
-    setNodes((current) =>
-      insertInStack(
-        current.map((node) => (node.selected ? { ...node, selected: false } : node)),
-        [frame],
-        isFrameNode
-      )
-    )
-    setSelectedLineIds(new Set())
-    setEditingFrameId(id)
-    saveStep(
+    addElements(
+      [frame],
+      [],
       [{ type: 'add-frame', id, label: '', ...frame.position, ...NEW_FRAME_SIZE }],
       addedKey(id)
     )
+    setEditingFrameId(id)
   }
 
   // 枠の名前を書き終えたら表示に戻し、変わっていれば保存する。空白だけなら名前を消す。
@@ -474,12 +487,11 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
   // 線を足す。足した線を選び、下のバーで矢印をすぐ変えられるようにする
   const addLine = (fromNode: string, toNode: string): void => {
     const id = createId(usedIds())
-    setLines((current) => [...current, { id, fromNode, fromEnd: 'none', toNode, toEnd: 'arrow' }])
-    setNodes((current) =>
-      current.map((node) => (node.selected ? { ...node, selected: false } : node))
+    addElements(
+      [],
+      [{ id, fromNode, fromEnd: 'none', toNode, toEnd: 'arrow' }],
+      [{ type: 'add-line', id, fromNode, toNode }]
     )
-    setSelectedLineIds(new Set([id]))
-    saveStep([{ type: 'add-line', id, fromNode, toNode }])
   }
 
   const setLineEnds = useCallback(
@@ -599,17 +611,7 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
     const box = flow.getBoundingClientRect()
     const at = pointer.current ?? { x: box.left + box.width / 2, y: box.top + box.height / 2 }
     const placed = placeCopy(copy, screenToFlowPosition(at), usedIds())
-    const pasted = toFlowNodes(placed).map((node) => ({ ...node, selected: true }))
-    setNodes((current) =>
-      insertInStack(
-        current.map((node) => (node.selected ? { ...node, selected: false } : node)),
-        pasted,
-        isFrameNode
-      )
-    )
-    setLines((current) => [...current, ...placed.edges])
-    setSelectedLineIds(new Set(placed.edges.map((line) => line.id)))
-    saveStep(pasteEdits(placed))
+    addElements(toFlowNodes(placed), placed.edges, pasteEdits(placed))
   })
   useEffect(() => {
     const copy = (event: ClipboardEvent): void => onCopy(event)
@@ -694,14 +696,7 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
       pendingMenuIds.current = selectedNodes.map((selected) => selected.id)
       return
     }
-    setNodes((current) =>
-      current.map((other) =>
-        other.selected !== (other.id === node.id)
-          ? { ...other, selected: other.id === node.id }
-          : other
-      )
-    )
-    setSelectedLineIds(new Set())
+    selectOnly([node.id])
     pendingMenuIds.current = [node.id]
   }
 

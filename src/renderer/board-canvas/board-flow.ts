@@ -21,6 +21,14 @@ interface Box {
 // 枠は線とカードの下に出す
 export const FRAME_Z_INDEX = -1
 
+/** ids のノードだけを選んだ並び。選び方の変わらないノードは、同じものをそのまま返す */
+export function withSelection(nodes: BoardFlowNode[], ids: ReadonlySet<string>): BoardFlowNode[] {
+  return nodes.map((node) => {
+    const selected = ids.has(node.id)
+    return (node.selected === true) === selected ? node : { ...node, selected }
+  })
+}
+
 /** ノードが枠か（重なりの順の決まりで、枠とカードを分けるのに使う） */
 export function isFrameNode(node: BoardFlowNode): boolean {
   return node.type === 'frame'

@@ -7,7 +7,8 @@ import {
   type CanvasColor,
   type Line,
   type LineEnd,
-  type LineSide
+  type LineSide,
+  type MissingGeometry
 } from './board-model'
 
 type JsonObject = Record<string, unknown>
@@ -28,16 +29,22 @@ export function parseBoard(source: string): Board {
   return { nodes, edges }
 }
 
-/** 今扱うのはカード（text）と枠（group）だけ。それ以外の種類はまだ読まない */
+/** 今扱うのはカード（text）と枠（group）だけ。それ以外の種類はまだ読まない。
+ * 位置か大きさが書いていなければ、仮の値を入れて missing に印を付ける（アプリが決めて書き戻す） */
 function toNode(value: unknown): BoardNode[] {
   if (!isObject(value)) return []
+  const missing: MissingGeometry = {
+    position: !isNumber(value.x) || !isNumber(value.y),
+    size: !isNumber(value.width) || !isNumber(value.height)
+  }
   const base = {
     id: String(value.id),
     x: toNumber(value.x, 0),
     y: toNumber(value.y, 0),
     width: toNumber(value.width, 250),
     height: toNumber(value.height, 120),
-    ...optional('color', toColor(value.color))
+    ...optional('color', toColor(value.color)),
+    ...optional('missing', missing.position || missing.size ? missing : undefined)
   }
   if (value.type === 'text') {
     return [{ ...base, type: 'text', text: typeof value.text === 'string' ? value.text : '' }]
@@ -70,8 +77,12 @@ function optional<K extends string, V>(key: K, value: V | undefined): { [P in K]
   return value === undefined ? {} : ({ [key]: value } as { [P in K]: V })
 }
 
+function isNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value)
+}
+
 function toNumber(value: unknown, fallback: number): number {
-  return typeof value === 'number' && Number.isFinite(value) ? Math.round(value) : fallback
+  return isNumber(value) ? Math.round(value) : fallback
 }
 
 function toText(value: unknown): string | undefined {

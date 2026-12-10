@@ -42,4 +42,28 @@ describe('parseBoard', () => {
       }
     ])
   })
+
+  it('位置か大きさが書いていないノードは、仮の値を入れて missing に印を付ける', () => {
+    const board = parseBoard(
+      JSON.stringify({
+        nodes: [
+          { id: 'a', type: 'text', text: 'A' },
+          { id: 'b', type: 'text', text: 'B', x: 10, y: 20 },
+          { id: 'c', type: 'text', text: 'C', width: 300, height: 90 },
+          { id: 'd', type: 'text', text: 'D', x: 1, width: 300, height: 90 },
+          { id: 'g', type: 'group', label: '枠' },
+          { id: 'e', type: 'text', text: 'E', x: 1, y: 2, width: 3, height: 4 }
+        ]
+      })
+    )
+    expect(board.nodes.map((node) => [node.id, node.missing])).toEqual([
+      ['a', { position: true, size: true }],
+      ['b', { position: false, size: true }],
+      ['c', { position: true, size: false }],
+      ['d', { position: true, size: false }],
+      ['g', { position: true, size: true }],
+      ['e', undefined]
+    ])
+    expect(board.nodes[1]).toMatchObject({ x: 10, y: 20, width: 250, height: 120 })
+  })
 })

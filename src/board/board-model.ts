@@ -8,7 +8,16 @@ export function isCanvasColor(value: unknown): value is CanvasColor {
   return typeof value === 'string' && (/^[1-6]$/.test(value) || /^#[0-9a-fA-F]{6}$/.test(value))
 }
 
-/** カード（JSON Canvas の text ノード）。中身は Markdown */
+/** ファイルに書いていなかった位置と大きさ（Claude は座標を書かない）。アプリが決めて書き戻す */
+export interface MissingGeometry {
+  /** x か y がなかった */
+  position: boolean
+  /** width か height がなかった */
+  size: boolean
+}
+
+/** カード（JSON Canvas の text ノード）。中身は Markdown。
+ * 位置か大きさが書いていなければ missing に印を付け、x などには仮の値を入れる */
 export interface Card {
   id: string
   type: 'text'
@@ -18,9 +27,10 @@ export interface Card {
   width: number
   height: number
   color?: CanvasColor
+  missing?: MissingGeometry
 }
 
-/** 枠（JSON Canvas の group ノード）。中に入るものは位置で決まる */
+/** 枠（JSON Canvas の group ノード）。中に入るものは位置で決まる。missing はカードと同じ */
 export interface Frame {
   id: string
   type: 'group'
@@ -30,6 +40,7 @@ export interface Frame {
   width: number
   height: number
   color?: CanvasColor
+  missing?: MissingGeometry
 }
 
 export type BoardNode = Card | Frame

@@ -18,11 +18,15 @@ export function toCopyText(copy: Board): string {
   return JSON.stringify(copy, null, 2)
 }
 
-/** クリップボードの文字を、貼れるものにする。JSON Canvas の形でないか、カードも枠もなければ null */
+/** クリップボードの文字を、貼れるものにする。JSON Canvas の形でないか、カードも枠もなければ null。
+ * id が重なっているノード（id のないものが 2 つ以上も）があれば、JSON Canvas の形でなく、
+ * 線の両端がどれを指すかも決まらないので null */
 export function readCopy(text: string): Board | null {
   try {
     const board = parseBoard(text)
-    return board.nodes.length > 0 ? board : null
+    if (board.nodes.length === 0) return null
+    const ids = new Set(board.nodes.map((node) => node.id))
+    return ids.size === board.nodes.length ? board : null
   } catch {
     return null
   }

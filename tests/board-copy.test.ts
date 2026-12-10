@@ -56,6 +56,12 @@ describe('toCopyText と readCopy', () => {
     expect(readCopy('{"nodes": [], "edges": []}')).toBeNull()
     expect(readCopy('{"nodes": [{"id": "x", "type": "file", "file": "a.md"}]}')).toBeNull()
   })
+
+  it('id が重なっているノード（id のないものが 2 つ以上も）がある文字は null', () => {
+    const card = '"type": "text", "text": "A", "x": 0, "y": 0, "width": 100, "height": 60'
+    expect(readCopy(`{"nodes": [{${card}}, {${card}}]}`)).toBeNull()
+    expect(readCopy(`{"nodes": [{"id": "a", ${card}}, {"id": "a", ${card}}]}`)).toBeNull()
+  })
 })
 
 describe('placeCopy', () => {

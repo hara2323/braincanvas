@@ -1,12 +1,44 @@
 import type { Node, NodeProps } from '@xyflow/react'
+import Markdown, { type Components } from 'react-markdown'
+import remarkGfm from 'remark-gfm'
 
 export type CardFlowNode = Node<{ text: string }, 'card'>
 
-// キャンバスの上のカード。今は中身の Markdown を文字のまま出す
+// 標準の Markdown に加えて、GitHub 式（表・打ち消し線・チェックリスト・URL の自動リンク）を読む。
+// 生の HTML は文字のまま出す（react-markdown の既定。rehype-raw は使わない）
+const remarkPlugins = [remarkGfm]
+
+const components: Components = {
+  // http と https のリンクだけ押せるようにし、新しい窓として開く（中核が外のブラウザに渡す）。
+  // 相対パスや消された URL はアプリの画面を指してしまうので、ただの文字にする
+  a: ({ href, title, children }) =>
+    isWebUrl(href) ? (
+      <a href={href} title={title} target="_blank" rel="noreferrer">
+        {children}
+      </a>
+    ) : (
+      <span title={title}>{children}</span>
+    )
+}
+
+/** 外のブラウザで開ける URL（http と https）か。相対パスや空は false */
+function isWebUrl(href: string | undefined): boolean {
+  if (href === undefined) return false
+  try {
+    const { protocol } = new URL(href)
+    return protocol === 'http:' || protocol === 'https:'
+  } catch {
+    return false
+  }
+}
+
+// キャンバスの上のカード。中身の Markdown を整えて出す
 function CardNode({ data }: NodeProps<CardFlowNode>): React.JSX.Element {
   return (
-    <div className="h-full w-full overflow-hidden rounded-lg border bg-background p-3 text-sm whitespace-pre-wrap shadow-sm">
-      {data.text}
+    <div className="card-markdown h-full w-full overflow-hidden rounded-lg border bg-background p-3 text-sm shadow-sm">
+      <Markdown remarkPlugins={remarkPlugins} components={components}>
+        {data.text}
+      </Markdown>
     </div>
   )
 }

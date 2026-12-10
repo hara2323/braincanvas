@@ -12,11 +12,11 @@ describe('parseBoard', () => {
     expect(board.nodes[0]).toEqual({
       id: 'card-intro',
       type: 'text',
-      text: '## 見本の盤面\n\nBrainCanvas の表示を確かめるための盤面です。',
+      text: '## 見本の盤面\n\nBrainCanvas の表示を確かめるための盤面です。形式は [JSON Canvas](https://jsoncanvas.org/)。',
       x: 0,
       y: 0,
       width: 320,
-      height: 140
+      height: 160
     })
   })
 })

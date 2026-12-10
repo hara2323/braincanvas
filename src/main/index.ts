@@ -19,7 +19,8 @@ function createWindow(): void {
     ...(process.platform === 'linux' ? { icon } : {}),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
-      sandbox: false
+      // 画面と preload を Chromium の sandbox に入れる。preload が読み込むのは electron だけ
+      sandbox: true
     }
   })
 
@@ -27,9 +28,15 @@ function createWindow(): void {
     mainWindow.show()
   })
 
-  mainWindow.webContents.setWindowOpenHandler((details) => {
-    shell.openExternal(details.url)
+  // カードのリンクは新しい窓として来る。窓は開かず、http と https だけを外のブラウザで開く
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (isWebUrl(url)) void shell.openExternal(url)
     return { action: 'deny' }
+  })
+
+  // アプリの画面から別のページへ移らないようにする。同じページの読み直しだけ通す
+  mainWindow.webContents.on('will-navigate', (event) => {
+    if (event.url !== mainWindow.webContents.getURL()) event.preventDefault()
   })
 
   // HMR for renderer base on electron-vite cli.
@@ -38,6 +45,16 @@ function createWindow(): void {
     mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL'])
   } else {
     mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
+  }
+}
+
+/** 外のブラウザで開いてよい URL（http と https）か */
+function isWebUrl(url: string): boolean {
+  try {
+    const { protocol } = new URL(url)
+    return protocol === 'http:' || protocol === 'https:'
+  } catch {
+    return false
   }
 }
 

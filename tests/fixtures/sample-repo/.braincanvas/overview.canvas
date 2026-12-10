@@ -3,16 +3,16 @@
     {
       "id": "card-intro",
       "type": "text",
-      "text": "## 見本の盤面\n\nBrainCanvas の表示を確かめるための盤面です。",
+      "text": "## 見本の盤面\n\nBrainCanvas の表示を確かめるための盤面です。形式は [JSON Canvas](https://jsoncanvas.org/)。",
       "x": 0,
       "y": 0,
       "width": 320,
-      "height": 140
+      "height": 160
     },
     {
       "id": "card-todo",
       "type": "text",
-      "text": "### やること\n\n- 盤面を開く\n- カードを読む\n- 線でつなぐ",
+      "text": "### やること\n\n- [x] 盤面を開く\n- [x] カードを読む\n- [ ] 線でつなぐ",
       "x": 400,
       "y": 0,
       "width": 260,

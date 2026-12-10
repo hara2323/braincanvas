@@ -655,9 +655,10 @@ function pickGeometry(item: JsonObject): Geometry {
   }
 }
 
-/** 元のファイルに合わせて書く（字下げがタブかどうか、最後の改行の有無） */
+/** 元のファイルに合わせて書く（字下げの文字、最後の改行の有無）。
+ * 字下げは、最初の字下げのある行のもの（タブか、何文字かの空白）をそのまま使う。字下げのある行がなければ 1 行に詰める */
 function stringifyLike(source: string, json: JsonObject): string {
-  const indent = /^\t/m.test(source) ? '\t' : 2
+  const indent = /^([ \t]+)\S/m.exec(source)?.[1] ?? ''
   return JSON.stringify(json, null, indent) + (source.endsWith('\n') ? '\n' : '')
 }
 

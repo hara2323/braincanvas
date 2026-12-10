@@ -40,6 +40,19 @@ describe('applyBoardEdits', () => {
     expect(result.endsWith('\n')).toBe(true)
   })
 
+  it('字下げは元のファイルのまま（空白 4 文字、1 行に詰めた形も）。何も変えなければ元の文字のまま', () => {
+    const card = { id: 'a', type: 'text', text: 'A', x: 0, y: 0, width: 100, height: 50 }
+    const same: BoardEdit = { type: 'set-geometry', id: 'a', x: 0, y: 0, width: 100, height: 50 }
+    const moved: BoardEdit = { type: 'set-geometry', id: 'a', x: 10, y: 0, width: 100, height: 50 }
+    for (const indent of [4, '']) {
+      const source = JSON.stringify({ nodes: [card], edges: [] }, null, indent) + '\n'
+      expect(applyBoardEdits(source, [same])).toBe(source)
+      expect(applyBoardEdits(source, [moved])).toBe(
+        JSON.stringify({ nodes: [{ ...card, x: 10 }], edges: [] }, null, indent) + '\n'
+      )
+    }
+  })
+
   it('足したカードは並びの末尾（一番上）に入り、中身の変更はカードにだけ当てる', () => {
     const source = JSON.stringify({
       nodes: [

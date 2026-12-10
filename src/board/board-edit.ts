@@ -1,6 +1,7 @@
 // 盤面ファイルの書き換え。画面での編集を「どこをどう変えたか」の並びで受け取り、ファイルのその所だけを書き換える。
 // 扱わない種類のノードや知らない項目は、そのまま残す
 
+import { NEW_BOARD_INDENT } from './board-create'
 import { isCanvasColor, type CanvasColor, type LineEnd } from './board-model'
 
 /** ファイルの中の JSON のオブジェクト（ノードや線）。アプリが扱わない項目もそのまま持つ */
@@ -348,6 +349,7 @@ export function applyBoardEditsWithUndo(
 ): EditResult & { text: string } {
   const json: unknown = JSON.parse(source)
   if (!isObject(json)) throw new Error('盤面ファイルの中身がオブジェクトではない')
+  const wasEmpty = isEmptyBoard(json)
   let skipped = false
   const skip = (): void => {
     skipped = true
@@ -357,7 +359,7 @@ export function applyBoardEditsWithUndo(
     .map((edit) => applyEdit(json, edit, skip))
     .reverse()
     .flat()
-  return { text: stringifyLike(source, json), undo, skipped }
+  return { text: stringifyLike(source, json, wasEmpty), undo, skipped }
 }
 
 /** 編集を 1 つ当て、それを元に戻す編集を返す。取り消し用の編集を外から変わった所に当てなかったら skip を呼ぶ */
@@ -852,10 +854,18 @@ function pickGeometry(item: JsonObject): Geometry {
 }
 
 /** 元のファイルに合わせて書く（字下げの文字、最後の改行の有無）。
- * 字下げは、最初の字下げのある行のもの（タブか、何文字かの空白）をそのまま使う。字下げのある行がなければ 1 行に詰める */
-function stringifyLike(source: string, json: JsonObject): string {
-  const indent = /^([ \t]+)\S/m.exec(source)?.[1] ?? ''
+ * 字下げは、最初の字下げのある行のもの（タブか、何文字かの空白）をそのまま使う。字下げのある行がなければ 1 行に詰める。
+ * ただし、編集の前が空の盤面（wasEmpty）で、何かを足したときは、アプリが作る盤面と同じ字下げで書く
+ * （`{}` のような空の盤面は、詰めた書き方を選んだ手がかりにならないため） */
+function stringifyLike(source: string, json: JsonObject, wasEmpty: boolean): string {
+  const found = /^([ \t]+)\S/m.exec(source)?.[1]
+  const indent = found ?? (wasEmpty && !isEmptyBoard(json) ? NEW_BOARD_INDENT : '')
   return JSON.stringify(json, null, indent) + (source.endsWith('\n') ? '\n' : '')
+}
+
+/** nodes も edges もない（項目がないか、空の並び）盤面か */
+function isEmptyBoard(json: JsonObject): boolean {
+  return [json.nodes, json.edges].every((items) => !Array.isArray(items) || items.length === 0)
 }
 
 function isFiniteNumber(value: unknown): boolean {

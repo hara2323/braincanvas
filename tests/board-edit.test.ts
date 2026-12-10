@@ -84,6 +84,40 @@ describe('applyBoardEdits', () => {
     }
   })
 
+  it('1 行で書かれた空の盤面に足すと、アプリが作る盤面と同じ 2 文字の空白で書く。最後の改行は元のまま', () => {
+    const add: BoardEdit = {
+      type: 'add-card',
+      id: 'a',
+      text: 'A',
+      x: 0,
+      y: 0,
+      width: 100,
+      height: 50
+    }
+    const card = { id: 'a', type: 'text', text: 'A', x: 0, y: 0, width: 100, height: 50 }
+    for (const [source, before] of [
+      ['{}', {}],
+      ['{"nodes":[],"edges":[]}\n', { nodes: [], edges: [] }],
+      ['{"edges": [], "custom": 1}', { edges: [], custom: 1 }]
+    ] as const) {
+      const ending = source.endsWith('\n') ? '\n' : ''
+      expect(applyBoardEdits(source, [add])).toBe(
+        JSON.stringify({ ...before, nodes: [card] }, null, 2) + ending
+      )
+    }
+  })
+
+  it('空の盤面に何も足さないときと、中身のある 1 行の盤面に足すときは、1 行のまま書く', () => {
+    const source = '{"nodes":[],"edges":[]}'
+    expect(applyBoardEdits(source, [{ type: 'remove-node', id: 'none' }])).toBe(source)
+    const filled = JSON.stringify({ nodes: [{ id: 'b', type: 'file', file: 'x.md' }], edges: [] })
+    const added = applyBoardEdits(filled, [
+      { type: 'add-card', id: 'a', text: 'A', x: 0, y: 0, width: 100, height: 50 }
+    ])
+    expect(added).not.toContain('\n')
+    expect(JSON.parse(added).nodes.map((node: { id: string }) => node.id)).toEqual(['b', 'a'])
+  })
+
   it('足したカードは並びの末尾（一番上）に入り、中身の変更はカードにだけ当てる', () => {
     const source = JSON.stringify({
       nodes: [

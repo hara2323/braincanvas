@@ -16,6 +16,17 @@ export interface SetGeometryEdit {
   height: number
 }
 
+/** アプリが置いたノード（Claude が座標を書かなかったか、`"frame"` で枠を指したもの）の位置と大きさを書き、
+ * `"frame"` の項目を消す（枠の指定は果たしたので、ファイルを JSON Canvas の形に戻す） */
+export interface PlaceNodeEdit {
+  type: 'place-node'
+  id: string
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
 /** カードを足す。nodes の並びの末尾（一番上）に置く */
 export interface AddCardEdit {
   type: 'add-card'
@@ -159,6 +170,7 @@ export interface RestoreOrderEdit {
 
 export type BoardEdit =
   | SetGeometryEdit
+  | PlaceNodeEdit
   | AddCardEdit
   | AddFrameEdit
   | SetFrameLabelEdit
@@ -307,6 +319,16 @@ export function boxesOverlap(a: Geometry, b: Geometry): boolean {
   return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
 }
 
+/** outer が inner をすっかり囲んでいるか（辺が重なっていてもよい） */
+export function boxContains(outer: Geometry, inner: Geometry): boolean {
+  return (
+    inner.x >= outer.x &&
+    inner.y >= outer.y &&
+    inner.x + inner.width <= outer.x + outer.width &&
+    inner.y + inner.height <= outer.y + outer.height
+  )
+}
+
 // 線の端の形の既定（JSON Canvas）。既定と同じ値は書かずに項目を消す
 const DEFAULT_FROM_END: LineEnd = 'none'
 const DEFAULT_TO_END: LineEnd = 'arrow'
@@ -376,6 +398,15 @@ function applyEdit(json: JsonObject, edit: BoardEdit, skip: () => void): BoardEd
       return changeFields('node', node, GEOMETRY_KEYS, () =>
         Object.assign(node, roundGeometry(edit))
       )
+    }
+    case 'place-node': {
+      const node = findNode(edit.id)
+      if (node === undefined) return []
+      // 置いた結果は ⌘Z の記録に入れないので、戻す編集は位置と大きさの分だけ作る（"frame" は戻せる項目ではない）
+      return changeFields('node', node, GEOMETRY_KEYS, () => {
+        Object.assign(node, roundGeometry(edit))
+        delete node.frame
+      })
     }
     case 'add-card': {
       if (findNode(edit.id) !== undefined) throw new Error('同じ id のノードがもうある')
@@ -691,8 +722,8 @@ export function toBoardEdits(value: unknown): BoardEdit[] {
     }
     if (isObject(item) && typeof item.id === 'string') {
       const { id } = item
-      if (item.type === 'set-geometry' && hasGeometry(item)) {
-        return { type: 'set-geometry', id, ...pickGeometry(item) }
+      if ((item.type === 'set-geometry' || item.type === 'place-node') && hasGeometry(item)) {
+        return { type: item.type, id, ...pickGeometry(item) }
       }
       if (item.type === 'add-card' && typeof item.text === 'string' && hasGeometry(item)) {
         return { type: 'add-card', id, text: item.text, ...pickGeometry(item) }

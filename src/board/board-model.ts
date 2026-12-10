@@ -17,7 +17,8 @@ export interface MissingGeometry {
 }
 
 /** カード（JSON Canvas の text ノード）。中身は Markdown。
- * 位置か大きさが書いていなければ missing に印を付け、x などには仮の値を入れる */
+ * 位置か大きさが書いていなければ missing に印を付け、x などには仮の値を入れる。
+ * frame はファイルに書いてあった `"frame"`（Claude が入れたい枠の id）。アプリがその枠の中に置いて消す */
 export interface Card {
   id: string
   type: 'text'
@@ -28,9 +29,11 @@ export interface Card {
   height: number
   color?: CanvasColor
   missing?: MissingGeometry
+  frame?: string
 }
 
-/** 枠（JSON Canvas の group ノード）。中に入るものは位置で決まる。missing はカードと同じ */
+/** 枠（JSON Canvas の group ノード）。中に入るものは位置で決まる。missing と frame はカードと同じ
+ * （枠の中に枠を入れるのはまだ扱わないので、枠の frame はアプリが消すだけ） */
 export interface Frame {
   id: string
   type: 'group'
@@ -41,6 +44,7 @@ export interface Frame {
   height: number
   color?: CanvasColor
   missing?: MissingGeometry
+  frame?: string
 }
 
 export type BoardNode = Card | Frame

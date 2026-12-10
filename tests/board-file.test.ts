@@ -66,4 +66,23 @@ describe('parseBoard', () => {
     ])
     expect(board.nodes[1]).toMatchObject({ x: 10, y: 20, width: 250, height: 120 })
   })
+
+  it('"frame"（入れる枠の id）は、文字なら空でも読む（カードにも枠にも）。文字でなければ読まない', () => {
+    const board = parseBoard(
+      JSON.stringify({
+        nodes: [
+          { id: 'a', type: 'text', text: 'A', frame: 'g' },
+          { id: 'b', type: 'text', text: 'B', frame: '' },
+          { id: 'c', type: 'text', text: 'C', frame: 1 },
+          { id: 'g', type: 'group', frame: 'h' }
+        ]
+      })
+    )
+    expect(board.nodes.map((node) => [node.id, node.frame])).toEqual([
+      ['a', 'g'],
+      ['b', ''],
+      ['c', undefined],
+      ['g', 'h']
+    ])
+  })
 })

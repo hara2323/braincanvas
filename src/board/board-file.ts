@@ -30,7 +30,8 @@ export function parseBoard(source: string): Board {
 }
 
 /** 今扱うのはカード（text）と枠（group）だけ。それ以外の種類はまだ読まない。
- * 位置か大きさが書いていなければ、仮の値を入れて missing に印を付ける（アプリが決めて書き戻す） */
+ * 位置か大きさが書いていなければ、仮の値を入れて missing に印を付ける（アプリが決めて書き戻す）。
+ * `"frame"`（入れる枠の id）は文字なら空でも読む（アプリが置いて消す。合わない id も消すため） */
 function toNode(value: unknown): BoardNode[] {
   if (!isObject(value)) return []
   const missing: MissingGeometry = {
@@ -44,7 +45,8 @@ function toNode(value: unknown): BoardNode[] {
     width: toNumber(value.width, 250),
     height: toNumber(value.height, 120),
     ...optional('color', toColor(value.color)),
-    ...optional('missing', missing.position || missing.size ? missing : undefined)
+    ...optional('missing', missing.position || missing.size ? missing : undefined),
+    ...optional('frame', typeof value.frame === 'string' ? value.frame : undefined)
   }
   if (value.type === 'text') {
     return [{ ...base, type: 'text', text: typeof value.text === 'string' ? value.text : '' }]

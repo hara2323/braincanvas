@@ -41,6 +41,36 @@ describe('applyBoardEdits', () => {
     expect(result.endsWith('\n')).toBe(true)
   })
 
+  it('アプリが置いたノードは、位置と大きさを書き、"frame" を消す（ほかの項目は残す）', () => {
+    const source = JSON.stringify({
+      nodes: [
+        { id: 'a', type: 'text', text: 'A', frame: 'g', extra: 1 },
+        { id: 'b', type: 'text', text: 'B', x: 0, y: 0, width: 100, height: 50, frame: 'none' },
+        { id: 'g', type: 'group', x: 0, y: 0, width: 400, height: 300 }
+      ],
+      edges: []
+    })
+    const { text, undo } = applyBoardEditsWithUndo(source, [
+      { type: 'place-node', id: 'a', x: 40.4, y: 40, width: 260, height: 80 },
+      // 位置も大きさも変わらないときも、"frame" は消す
+      { type: 'place-node', id: 'b', x: 0, y: 0, width: 100, height: 50 }
+    ])
+    expect(JSON.parse(text).nodes).toEqual([
+      { id: 'a', type: 'text', text: 'A', extra: 1, x: 40, y: 40, width: 260, height: 80 },
+      { id: 'b', type: 'text', text: 'B', x: 0, y: 0, width: 100, height: 50 },
+      { id: 'g', type: 'group', x: 0, y: 0, width: 400, height: 300 }
+    ])
+    // 戻す編集は位置と大きさの分だけ（"frame" は戻せる項目ではない）
+    expect(undo).toEqual([
+      expect.objectContaining({
+        type: 'restore-fields',
+        id: 'a',
+        set: {},
+        unset: ['x', 'y', 'width', 'height']
+      })
+    ])
+  })
+
   it('字下げは元のファイルのまま（空白 4 文字、1 行に詰めた形も）。何も変えなければ元の文字のまま', () => {
     const card = { id: 'a', type: 'text', text: 'A', x: 0, y: 0, width: 100, height: 50 }
     const same: BoardEdit = { type: 'set-geometry', id: 'a', x: 0, y: 0, width: 100, height: 50 }
@@ -796,6 +826,12 @@ describe('toBoardEdits', () => {
     // 足した直後の形は、消すものと同じ id のものだけ
     expect(() => toBoardEdits([{ type: 'remove-node', id: 'a', expect: { id: 'b' } }])).toThrow()
     expect(() => toBoardEdits([{ type: 'restore-node', node: { id: 'a' }, index: -1 }])).toThrow()
+  })
+
+  it('アプリが置いたノードの編集（place-node）は、位置と大きさがそろっているものだけを受け取る', () => {
+    const place = { type: 'place-node', id: 'a', x: 1, y: 2, width: 3, height: 4 }
+    expect(toBoardEdits([{ ...place, extra: true }])).toEqual([place])
+    expect(() => toBoardEdits([{ ...place, height: undefined }])).toThrow()
   })
 
   it('重なりの順の移し先は、front・forward・backward・back だけを受け取る', () => {

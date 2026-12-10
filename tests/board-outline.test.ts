@@ -185,4 +185,27 @@ describe('firstLine', () => {
     expect(firstLine('')).toBe('（空）')
     expect(firstLine('あいうえお', 3)).toBe('あいう…')
   })
+  it('focus：触ったノードを含む、盤面の一番上の枠とカードだけを出し、線はそこにつながるものだけ', () => {
+    const board: Board = {
+      nodes: [
+        frame('a', 0, 0, 340, 200, 'A'),
+        card('a1', 40, 40),
+        frame('b', 400, 0, 340, 200, 'B'),
+        card('b1', 440, 40),
+        card('c', 0, 400)
+      ],
+      edges: [line('l1', 'a1', 'b1'), line('l2', 'b1', 'c')]
+    }
+    expect(formatOutline(board, { focus: new Set(['a1']), checks: false })).toEqual({
+      ok: true,
+      text: [
+        '触った所（盤面の一番上の枠ごと）：カード 1・枠 1',
+        '枠「A」 a  縦 1 列',
+        '  a1  ## a1',
+        '線',
+        '  l1  ## a1 → ## b1',
+        ''
+      ].join('\n')
+    })
+  })
 })

@@ -15,6 +15,10 @@ import {
 export interface OutlineOptions {
   /** この枠（名前か id）とその中だけを出す */
   frame?: string
+  /** このノードを含む、盤面の一番上の枠とカードだけを出す（edit で触った所を見せるため）。frame と一緒には使わない */
+  focus?: ReadonlySet<string>
+  /** 置き方の崩れを出すか（既定は出す） */
+  checks?: boolean
   /** カードの文を全部出す（なければ 1 行目だけ） */
   text?: boolean
   /** アプリが扱わない種類のノード（file・link など）の数。1 つ以上なら、数を出す */
@@ -51,7 +55,11 @@ export function formatOutline(board: Board, options: OutlineOptions = {}): Outli
 
   let roots: TreeNode[] = tree.items
   let header: string
-  if (options.frame !== undefined) {
+  const focus = options.focus
+  if (focus !== undefined) {
+    roots = tree.items.filter((item) => [...subtreeIds([item])].some((id) => focus.has(id)))
+    header = `触った所（盤面の一番上の枠ごと）：${counts(board.nodes.filter((node) => subtreeIds(roots).has(node.id)))}`
+  } else if (options.frame !== undefined) {
     const found = findFrame(board, options.frame)
     if (!found.ok) return found
     if (found.frame.missing?.position === true) {
@@ -70,20 +78,22 @@ export function formatOutline(board: Board, options: OutlineOptions = {}): Outli
   }
 
   const shown = subtreeIds(roots)
-  // 枠を選んだときは、選んだ枠の中に入れるつもりの、まだ置かれていないノードも出す
-  const unplaced =
-    options.frame === undefined
-      ? tree.unplaced
-      : tree.unplaced.filter((node) => node.frame !== undefined && shown.has(node.frame))
+  // 一部だけを出すときは、出す枠の中に入れるつもりの、まだ置かれていないノードも出す
+  const partial = options.frame !== undefined || focus !== undefined
+  const unplaced = !partial
+    ? tree.unplaced
+    : tree.unplaced.filter((node) => node.frame !== undefined && shown.has(node.frame))
   const unplacedIds = new Set(unplaced.map((node) => node.id))
   const visible = (id: string): boolean => shown.has(id) || unplacedIds.has(id)
-  const lines =
-    options.frame === undefined
-      ? board.edges
-      : board.edges.filter((line) => visible(line.fromNode) || visible(line.toNode))
-  const problems = findLayoutProblems(board).filter((problem) =>
-    problemIds(problem).some((id) => shown.has(id))
-  )
+  const lines = !partial
+    ? board.edges
+    : board.edges.filter((line) => visible(line.fromNode) || visible(line.toNode))
+  const problems =
+    options.checks === false
+      ? []
+      : findLayoutProblems(board).filter((problem) =>
+          problemIds(problem).some((id) => shown.has(id))
+        )
 
   const out: string[] = [header]
   for (const item of roots) writeTreeNode(out, item, 0, options.text === true)
@@ -103,7 +113,7 @@ export function formatOutline(board: Board, options: OutlineOptions = {}): Outli
       out.push(INDENT + describeNodeLine(node) + into)
     }
   }
-  if (options.frame === undefined && (options.ignored ?? 0) > 0) {
+  if (!partial && (options.ignored ?? 0) > 0) {
     out.push(`アプリが扱わない種類のノード（file・link など）：${options.ignored}`)
   }
   if (problems.length > 0) {
@@ -226,18 +236,25 @@ function describeLine(line: Line, endNames: ReadonlyMap<string, string>): string
   return `${line.id}  ${end(line.fromNode)} ${arrow} ${end(line.toNode)}${label}${color === '' ? '' : `  （${color}）`}`
 }
 
+/** 置き方の崩れを見分ける鍵（前後の盤面で同じ崩れかを比べるため） */
+export function problemKey(problem: LayoutProblem): string {
+  return problem.kind === 'overlap'
+    ? `overlap:${[problem.a.id, problem.b.id].sort().join(':')}`
+    : `straddle:${problem.node.id}:${problem.frame.id}`
+}
+
 function problemIds(problem: LayoutProblem): string[] {
   return problem.kind === 'overlap'
     ? [problem.a.id, problem.b.id]
     : [problem.node.id, problem.frame.id]
 }
 
-function problemCounts(problems: readonly LayoutProblem[]): string {
+export function problemCounts(problems: readonly LayoutProblem[]): string {
   const overlaps = problems.filter((problem) => problem.kind === 'overlap').length
   return `カードの重なり ${overlaps}・枠からのはみ出し ${problems.length - overlaps}`
 }
 
-function describeProblem(problem: LayoutProblem): string {
+export function describeProblem(problem: LayoutProblem): string {
   const name = (node: BoardNode): string =>
     node.type === 'group'
       ? `${frameName(node)}（${node.id}）`

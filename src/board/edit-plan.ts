@@ -10,6 +10,10 @@ import { EMPTY_FRAME_HEIGHT, FlowLayout, type ContainerId } from './flow-layout'
 
 /** 新しいカードの幅（アプリで足すときと同じ） */
 export const NEW_CARD_WIDTH = 260
+/** 中身から決めるカードの高さの下限と上限（アプリが大きさのないカードを置くときと同じ。上限を超える分は切れて見える）。
+ * 文を変えるカードは、今の高さが上限より高ければ（人が広げた）、今の高さまで伸ばす */
+export const MIN_CARD_HEIGHT = 60
+export const MAX_CARD_HEIGHT = 400
 
 /** 高さを測るカード：文と幅 */
 export interface MeasureRequest {
@@ -18,7 +22,8 @@ export interface MeasureRequest {
 }
 
 export interface PlanOptions {
-  /** カードの文と幅から、表示したときの高さ（先に measureRequests のものを測っておく） */
+  /** カードの文と幅から、表示したときの中身の高さ（先に measureRequests のものを測っておく）。
+   * 下限と上限には、ここで収める */
   heightOf: (text: string, width: number) => number | undefined
   /** 新しいノードや線の id（テストで決まった id にするため） */
   newId?: (used: ReadonlySet<string>) => string
@@ -52,9 +57,17 @@ export interface EditPlan {
   counts: EditCounts
   /** 足したか、位置・大きさ・中身の変わったノード */
   changed: Set<string>
+  /** 操作が直に触ったノード（作ったもの・入れたもの・文などを変えたもの・線の両端）と、
+   * 入れた先・取り出した元・消したものの入っていた枠。当て終えた盤面にあるものだけ */
+  touched: Set<string>
 }
 
 export type PlanResult = { ok: true; plan: EditPlan } | { ok: false; error: string }
+
+/** 測った高さを引くための鍵（同じ文と幅のカードは同じ高さ） */
+export function measureKey(text: string, width: number): string {
+  return `${width}\n${text}`
+}
 
 /** 操作を当てる前に高さを測っておくカード（新しいカードと、文を変えるカード）。同じものは 1 つにする */
 export function measureRequests(board: Board, ops: readonly EditOp[]): MeasureRequest[] {
@@ -62,7 +75,7 @@ export function measureRequests(board: Board, ops: readonly EditOp[]): MeasureRe
   const keyed = new Set<string>()
   const requests = new Map<string, MeasureRequest>()
   const add = (text: string, width: number): void => {
-    requests.set(`${width}\n${text}`, { text, width })
+    requests.set(measureKey(text, width), { text, width })
   }
   for (const op of ops) {
     if (op.op === 'put') {
@@ -104,6 +117,7 @@ class Planner {
   // 操作で直に入れた・移した・文を変えたもの（ずらしたものの数に入れない）
   private readonly direct = new Set<string>()
   private readonly movedFrames = new Set<string>()
+  private readonly touched = new Set<string>()
   private readonly counts: EditCounts = {
     moved: 0,
     deletedCards: 0,
@@ -168,6 +182,7 @@ class Planner {
       ...(op.color === undefined ? {} : { color: op.color })
     }
     this.layout.addNode(frame, container.id, index)
+    this.touch(id, container.id)
     this.register(op.key, id)
     this.created.push({
       id,
@@ -196,11 +211,13 @@ class Planner {
           }
           this.movedFrames.add(id)
         }
+        this.touch(this.layout.parentOf(id))
         this.layout.detach(id)
         this.counts.moved++
       } else {
-        const height = this.options.heightOf(item.text, NEW_CARD_WIDTH)
-        if (height === undefined) return `カードの高さを測れていません：${firstLine(item.text)}`
+        const measured = this.options.heightOf(item.text, NEW_CARD_WIDTH)
+        if (measured === undefined) return `カードの高さを測れていません：${firstLine(item.text)}`
+        const height = clampHeight(measured, MAX_CARD_HEIGHT)
         const keyError = this.checkKey(item.key)
         if (keyError !== undefined) return keyError
         id = this.createdId()
@@ -230,6 +247,7 @@ class Planner {
       if (card === undefined) this.layout.insert(id, container.id, index)
       else this.layout.addNode(card, container.id, index)
       for (const each of [id, ...this.layout.descendants(id)]) this.direct.add(each)
+      this.touch(id, container.id)
       previous = id
     }
     return undefined
@@ -238,6 +256,7 @@ class Planner {
   private remove(op: Extract<EditOp, { op: 'delete' }>): string | undefined {
     const line = this.resolveLine(op.id)
     if (line !== undefined) {
+      this.touch(this.lines.get(line)!.fromNode, this.lines.get(line)!.toNode)
       this.lines.delete(line)
       if (!this.isCreated(line)) this.removedLines.add(line)
       this.counts.deletedLines++
@@ -250,6 +269,7 @@ class Planner {
     const kinds = new Map(
       [found, ...this.layout.descendants(found)].map((id) => [id, this.layout.node(id)!.type])
     )
+    this.touch(this.layout.parentOf(found))
     let removed: string[]
     if (node.type === 'text') {
       if (op.was === undefined) {
@@ -286,13 +306,15 @@ class Planner {
     if (node.type !== 'text') return `${describe(node)}はカードではありません`
     const mismatch = checkWas(node, op.was)
     if (mismatch !== undefined) return mismatch
-    const height = this.options.heightOf(op.text, node.width)
-    if (height === undefined) return `カードの高さを測れていません：${firstLine(op.text)}`
+    const measured = this.options.heightOf(op.text, node.width)
+    if (measured === undefined) return `カードの高さを測れていません：${firstLine(op.text)}`
+    const height = clampHeight(measured, Math.max(MAX_CARD_HEIGHT, node.height))
     this.layout.update(found, (each) => {
       if (each.type === 'text') each.text = op.text
     })
     this.layout.resize(found, { height })
     this.direct.add(found)
+    this.touch(found)
     this.counts.texts++
     return undefined
   }
@@ -304,11 +326,14 @@ class Planner {
     }
     const line = this.resolveLine(op.id)
     if (line !== undefined) {
-      apply(this.lines.get(line)!)
+      const target = this.lines.get(line)!
+      apply(target)
+      this.touch(target.fromNode, target.toNode)
     } else {
       const found = this.resolveNode(op.id)
       if (typeof found === 'object') return found.error
       this.layout.update(found, apply)
+      this.touch(found)
     }
     this.counts.colors++
     return undefined
@@ -325,6 +350,7 @@ class Planner {
       if (label === undefined) delete each.label
       else each.label = label
     })
+    this.touch(found)
     this.counts.renames++
     return undefined
   }
@@ -348,6 +374,7 @@ class Planner {
       ...(op.color === undefined ? {} : { color: op.color })
     })
     this.register(op.key, id)
+    this.touch(from, to)
     const name = (nodeId: string): string => describe(this.layout.node(nodeId)!)
     this.created.push({
       id,
@@ -419,6 +446,11 @@ class Planner {
     if (this.keys.has(key)) return `key「${key}」はもう使っています`
     if (this.used.has(key)) return `key「${key}」は今ある id と同じです`
     return undefined
+  }
+
+  /** 触ったノードとして覚える（盤面の一番上は覚えない） */
+  private touch(...ids: (string | undefined)[]): void {
+    for (const id of ids) if (id !== undefined) this.touched.add(id)
   }
 
   private register(key: string | undefined, id: string): void {
@@ -536,9 +568,15 @@ class Planner {
         item.kind === 'line' ? this.lines.has(item.id) : this.layout.node(item.id) !== undefined
       ),
       counts: this.counts,
-      changed
+      changed,
+      touched: new Set([...this.touched].filter((id) => this.layout.node(id) !== undefined))
     }
   }
+}
+
+/** 測った中身の高さを、下限と max の間に収めて整数にする */
+function clampHeight(measured: number, max: number): number {
+  return Math.min(Math.max(Math.round(measured), MIN_CARD_HEIGHT), max)
 }
 
 /** was（outline で見た 1 行目）が、カードの今の 1 行目と合うか。合わなければ、わけを返す */

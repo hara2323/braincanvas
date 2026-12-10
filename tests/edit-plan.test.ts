@@ -163,6 +163,45 @@ describe('planEdits', () => {
     expect(board.nodes.find((node) => node.id === 'f')!.height).toBe(300)
   })
 
+  it('測った高さは 60〜400 に収める。文を変えるカードは、人が広げた今の高さまでは伸ばす', () => {
+    const heightAfter = (
+      nodes: BoardNode[],
+      opsSource: string,
+      measured: number,
+      id: string
+    ): number => {
+      const source = JSON.stringify({ nodes, edges: [] })
+      const ops = readEditOps(opsSource)
+      if (!ops.ok) throw new Error(ops.error)
+      const result = planEdits(parseBoard(source), ops.ops, {
+        heightOf: () => measured,
+        newId: () => 'new1'
+      })
+      if (!result.ok) throw new Error(result.error)
+      const after = parseBoard(applyBoardEdits(source, result.plan.edits))
+      return after.nodes.find((node) => node.id === id)!.height
+    }
+    const put = '{"op": "put", "items": [{"text": "## 新しい"}]}'
+    expect(heightAfter([], put, 30.4, 'new1')).toBe(60)
+    expect(heightAfter([], put, 120.6, 'new1')).toBe(121)
+    expect(heightAfter([], put, 900, 'new1')).toBe(400)
+    const text = '{"op": "text", "id": "a", "was": "## a", "text": "## a\\n長い"}'
+    expect(heightAfter([card('a', 0, 0, '## a', 600)], text, 900, 'a')).toBe(600)
+    expect(heightAfter([card('a', 0, 0, '## a', 300)], text, 900, 'a')).toBe(400)
+  })
+
+  it('触った所は、入れた先・取り出した元・入れたもの・文を変えたもの。消したものは入れない', () => {
+    const { plan } = run(
+      pointBoard(),
+      [
+        '{"op": "put", "in": "点を追う", "items": ["click"]}',
+        '{"op": "text", "id": "below", "was": "## 下のカード", "text": "## 下\\n1"}',
+        '{"op": "delete", "id": "vlm", "was": "## VLM の点指し"}'
+      ].join('\n')
+    )
+    expect([...plan.touched].sort()).toEqual(['below', 'click', 'put', 'side'])
+  })
+
   it('線を足し、色と枠の名前を変える', () => {
     const { board, text } = run(
       [frame('f', 0, 0, 340, 200, '古い'), card('a', 40, 40, '## a'), card('b', 400, 40)],

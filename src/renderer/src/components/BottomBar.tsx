@@ -1,12 +1,22 @@
 import { Panel } from '@xyflow/react'
-import { Ban, Minus, MoveHorizontal, MoveRight, SquareDashed, StickyNote } from 'lucide-react'
+import {
+  Ban,
+  Minus,
+  MoveHorizontal,
+  MoveRight,
+  SquareDashed,
+  StickyNote,
+  Trash2
+} from 'lucide-react'
 import type { CanvasColor, Line, LineEnd } from '../../../board/board-model'
 import { PRESET_COLORS } from './canvas-color'
 import { Button } from './ui/Button'
 
-/** 下のバーで直す、選んでいるもの。カードか枠を 1 つ、または線を 1 本 */
-export type BarTarget =
-  { kind: 'node'; id: string; color: CanvasColor | undefined } | { kind: 'line'; line: Line }
+/** 下のバーで直す、選んでいるもの（カード・枠と線）。どちらかに 1 つ以上ある */
+export interface BarSelection {
+  nodes: { id: string; color: CanvasColor | undefined }[]
+  lines: Line[]
+}
 
 interface BottomBarProps {
   /** 画面の座標（client）を渡すと、そこを真ん中にカードを足す */
@@ -14,10 +24,12 @@ interface BottomBarProps {
   /** 画面の座標（client）を渡すと、そこを真ん中に枠を足す */
   onAddFrame: (clientX: number, clientY: number) => void
   /** 選んでいるもの。あればバーがその編集に替わる */
-  target: BarTarget | null
+  selection: BarSelection | null
   onSetLineEnds: (id: string, fromEnd: LineEnd, toEnd: LineEnd) => void
-  /** 色を変える。null なら色を消す */
-  onSetColor: (target: BarTarget, color: CanvasColor | null) => void
+  /** 選んでいるもの全部の色を変える。null なら色を消す */
+  onSetColor: (color: CanvasColor | null) => void
+  /** 選んでいるもの全部を消す */
+  onDelete: () => void
 }
 
 type ArrowChoice = 'none' | 'one' | 'both'
@@ -50,11 +62,17 @@ function viewCenter(element: Element): { x: number; y: number } | undefined {
 }
 
 interface ColorChoicesProps {
-  color: CanvasColor | undefined
+  color: CanvasColor | undefined | 'mixed'
   onChoose: (color: CanvasColor | null) => void
 }
 
-// 色の丸。なしと、JSON Canvas のプリセット 6 色。今の色の丸に輪を付ける
+/** 選んでいるもの全部が同じ色ならその色（色なしは undefined）。違う色が混ざっていれば 'mixed' */
+function commonColor({ nodes, lines }: BarSelection): CanvasColor | undefined | 'mixed' {
+  const colors = new Set([...nodes.map((node) => node.color), ...lines.map((line) => line.color)])
+  return colors.size === 1 ? [...colors][0] : 'mixed'
+}
+
+// 色の丸。なしと、JSON Canvas のプリセット 6 色。今の色の丸に輪を付ける（違う色が混ざっていれば付けない）
 function ColorChoices({ color, onChoose }: ColorChoicesProps): React.JSX.Element {
   const swatch =
     'flex size-6 items-center justify-center rounded-full ring-offset-2 ring-offset-background transition-shadow hover:ring-2 hover:ring-border aria-pressed:ring-2 aria-pressed:ring-zinc-500'
@@ -92,18 +110,23 @@ function ColorChoices({ color, onChoose }: ColorChoicesProps): React.JSX.Element
 }
 
 // キャンバスの下の中央に浮かぶバー。何も選んでいないときは「足す」ボタン、
-// カードか枠を 1 つ選んでいるときは色、線を 1 本選んでいるときは矢印と色を並べる
+// 何か選んでいるときは色と「消す」、線を 1 本だけ選んでいるときはその前に矢印も並べる
 function BottomBar({
   onAddCard,
   onAddFrame,
-  target,
+  selection,
   onSetLineEnds,
-  onSetColor
+  onSetColor,
+  onDelete
 }: BottomBarProps): React.JSX.Element {
+  const singleLine =
+    selection !== null && selection.nodes.length === 0 && selection.lines.length === 1
+      ? selection.lines[0]
+      : null
   return (
     <Panel position="bottom-center">
       <div className="flex items-center gap-1 rounded-xl border bg-background p-1 shadow-md">
-        {target === null ? (
+        {selection === null ? (
           <>
             <Button
               variant="ghost"
@@ -129,11 +152,11 @@ function BottomBar({
           </>
         ) : (
           <>
-            {target.kind === 'line' && (
+            {singleLine !== null && (
               <>
                 <span className="px-2 text-xs text-muted-foreground">矢印</span>
                 {ARROW_CHOICES.map(({ value, label, Icon }) => {
-                  const active = arrowChoiceOf(target.line) === value
+                  const active = arrowChoiceOf(singleLine) === value
                   return (
                     <Button
                       key={value}
@@ -142,7 +165,7 @@ function BottomBar({
                       aria-pressed={active}
                       onClick={() => {
                         // 片側のまま押したときは、向きを変えない
-                        if (!active) onSetLineEnds(target.line.id, ...ARROW_ENDS[value])
+                        if (!active) onSetLineEnds(singleLine.id, ...ARROW_ENDS[value])
                       }}
                     >
                       <Icon />
@@ -154,10 +177,12 @@ function BottomBar({
               </>
             )}
             <span className="px-2 text-xs text-muted-foreground">色</span>
-            <ColorChoices
-              color={target.kind === 'line' ? target.line.color : target.color}
-              onChoose={(color) => onSetColor(target, color)}
-            />
+            <ColorChoices color={commonColor(selection)} onChoose={onSetColor} />
+            <div className="mx-1 h-5 w-px bg-border" />
+            <Button variant="ghost" size="sm" onClick={onDelete}>
+              <Trash2 />
+              消す
+            </Button>
           </>
         )}
       </div>

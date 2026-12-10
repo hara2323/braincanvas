@@ -72,6 +72,12 @@ export interface RemoveNodeEdit {
   id: string
 }
 
+/** 線を消す */
+export interface RemoveLineEdit {
+  type: 'remove-line'
+  id: string
+}
+
 /** 線を足す。端の形は JSON Canvas の既定（始まりはなし、終わりは矢印）にする。
  * 辺は書かず、表示するときに向き合う辺を選ぶ */
 export interface AddLineEdit {
@@ -106,6 +112,7 @@ export type BoardEdit =
   | SetTextEdit
   | RemoveNodeEdit
   | AddLineEdit
+  | RemoveLineEdit
   | SetLineEndsEdit
   | SetLineLabelEdit
 
@@ -202,6 +209,12 @@ export function applyBoardEdits(source: string, edits: BoardEdit[]): string {
         })
         break
       }
+      case 'remove-line': {
+        if (Array.isArray(json.edges)) {
+          json.edges = json.edges.filter((line) => !(isObject(line) && line.id === edit.id))
+        }
+        break
+      }
       case 'set-line-ends': {
         // 見つからない線への編集は捨てる
         const line = findLine(edit.id)
@@ -250,6 +263,7 @@ export function toBoardEdits(value: unknown): BoardEdit[] {
         return { type: 'set-text', id, text: item.text }
       }
       if (item.type === 'remove-node') return { type: 'remove-node', id }
+      if (item.type === 'remove-line') return { type: 'remove-line', id }
       if (
         item.type === 'add-line' &&
         typeof item.fromNode === 'string' &&

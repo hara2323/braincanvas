@@ -69,6 +69,22 @@ describe('applyBoardEdits', () => {
     expect(result.edges.map((line: { id: string }) => line.id)).toEqual(['ca'])
   })
 
+  it('線を消すと、その線だけが消え、両端のノードとほかの線は残る', () => {
+    const source = JSON.stringify({
+      nodes: [
+        { id: 'a', type: 'text', text: 'A' },
+        { id: 'b', type: 'text', text: 'B' }
+      ],
+      edges: [
+        { id: 'ab', fromNode: 'a', toNode: 'b' },
+        { id: 'ba', fromNode: 'b', toNode: 'a' }
+      ]
+    })
+    const result = JSON.parse(applyBoardEdits(source, [{ type: 'remove-line', id: 'ab' }]))
+    expect(result.nodes.map((node: { id: string }) => node.id)).toEqual(['a', 'b'])
+    expect(result.edges.map((line: { id: string }) => line.id)).toEqual(['ba'])
+  })
+
   it('線を足し、端の形とラベルを変える。既定と同じ端の形と空のラベルは項目ごと消す', () => {
     const source = JSON.stringify({
       nodes: [],

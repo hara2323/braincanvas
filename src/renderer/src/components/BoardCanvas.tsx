@@ -15,7 +15,7 @@ import '@xyflow/react/style.css'
 import { createId, type BoardEdit } from '../../../board/board-edit'
 import { parseBoard } from '../../../board/board-file'
 import type { CanvasColor, Line, LineEnd } from '../../../board/board-model'
-import BottomBar, { type BarTarget } from './BottomBar'
+import BottomBar, { type BarSelection } from './BottomBar'
 import CardNode, { type CardFlowNode } from './CardNode'
 import FrameNode, { FRAME_BODY_CLASS, FRAME_LABEL_CLASS, type FrameFlowNode } from './FrameNode'
 import LineEdge, { type LineFlowEdge } from './LineEdge'
@@ -31,6 +31,7 @@ import { CardEditingContext } from './card-editing'
 import { FrameEditingContext } from './frame-editing'
 import { SaveGeometryContext } from './geometry-save'
 import { LineEditingContext } from './line-editing'
+import { isMouseWheel } from './scroll-device'
 
 const nodeTypes = { card: CardNode, frame: FrameNode }
 const edgeTypes = { line: LineEdge }
@@ -38,6 +39,11 @@ const edgeTypes = { line: LineEdge }
 // 足したばかりのカードと枠の大きさ
 const NEW_CARD_SIZE = { width: 260, height: 140 }
 const NEW_FRAME_SIZE = { width: 480, height: 320 }
+
+// 拡大の範囲（React Flow の既定と同じ）と、マウスのホイールでの拡大の速さ（React Flow のスクロールでの拡大と同じ）
+const MIN_ZOOM = 0.5
+const MAX_ZOOM = 2
+const WHEEL_ZOOM_SPEED = 0.002
 
 // 線を枠につなぐのは、枠の縁からこの幅（画面の px）までの内側か、枠の名前の上で離したときだけ
 const FRAME_EDGE_MARGIN = 16
@@ -157,9 +163,47 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
   const [editingLineId, setEditingLineId] = useState<string | null>(null)
   const [editingFrameId, setEditingFrameId] = useState<string | null>(null)
   const frameDrag = useRef<FrameDrag | null>(null)
+  // 空いている所からドラッグして、四角で選んでいる途中か
+  const boxSelecting = useRef(false)
   // 足したばかりで、まだ書き終えていないカード。空のまま書き終えたら消す
   const justAddedId = useRef<string | null>(null)
-  const { screenToFlowPosition } = useReactFlow()
+  const { screenToFlowPosition, deleteElements, getViewport, setViewport } = useReactFlow<
+    BoardFlowNode,
+    LineFlowEdge
+  >()
+  const flowRef = useRef<HTMLDivElement>(null)
+
+  // マウスのホイールは、ポインタの所を中心に拡大・縮小する。トラックパッドの 2 本指は React Flow が画面を動かす
+  // （panOnScroll）。ピンチと ⌘＋スクロールは React Flow が拡大・縮小する。
+  // React Flow より先に受けるため、キャンバスの外枠で捕まえ、マウスのホイールなら React Flow に渡さない
+  useEffect(() => {
+    const flow = flowRef.current
+    if (flow === null) return
+    const onWheel = (event: WheelEvent): void => {
+      if (event.ctrlKey || event.metaKey) return
+      if (event.target instanceof Element && event.target.closest('.nowheel') !== null) return
+      if (!isMouseWheel(event as WheelEvent & { wheelDeltaX?: number; wheelDeltaY?: number })) {
+        return
+      }
+      event.preventDefault()
+      event.stopPropagation()
+      const { x, y, zoom } = getViewport()
+      const box = flow.getBoundingClientRect()
+      const pointerX = event.clientX - box.left
+      const pointerY = event.clientY - box.top
+      const next = Math.min(
+        MAX_ZOOM,
+        Math.max(MIN_ZOOM, zoom * 2 ** (-event.deltaY * WHEEL_ZOOM_SPEED))
+      )
+      void setViewport({
+        x: pointerX - ((pointerX - x) * next) / zoom,
+        y: pointerY - ((pointerY - y) * next) / zoom,
+        zoom: next
+      })
+    }
+    flow.addEventListener('wheel', onWheel, { capture: true, passive: false })
+    return () => flow.removeEventListener('wheel', onWheel, { capture: true })
+  }, [getViewport, setViewport])
 
   // 選んだものを全部外す。下のバーは「足す」に戻る
   const clearSelection = useCallback(() => {
@@ -180,13 +224,18 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [clearSelection])
 
-  // 線の選び方は、React Flow から届く選ぶ・外すの知らせで覚える
+  // 線の選び方は、React Flow から届く選ぶ・外すの知らせで覚える。
+  // 四角で選んでいる途中は、React Flow が片方の端だけ四角に入った線も選ぶので、選ぶ知らせは受けない
+  // （四角で選び終えたときに、両端とも選んだノードにある線を選ぶ）
   const onEdgesChange: OnEdgesChange<LineFlowEdge> = useCallback((changes) => {
-    const selections = [...changes].filter((change) => change.type === 'select')
+    const selections = [...changes].filter(
+      (change) => change.type === 'select' && !(boxSelecting.current && change.selected)
+    )
     if (selections.length === 0) return
     setSelectedLineIds((current) => {
       const next = new Set(current)
       for (const change of selections) {
+        if (change.type !== 'select') continue
         if (change.selected) next.add(change.id)
         else next.delete(change.id)
       }
@@ -315,26 +364,6 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
     [editingFrameId, finishFrameLabel]
   )
 
-  // 選んでいるカード・枠・線の色を変える。null なら色を消す
-  const setColor = useCallback(
-    (target: BarTarget, color: CanvasColor | null) => {
-      if (target.kind === 'line') {
-        const { id } = target.line
-        setLines((current) =>
-          current.map((line) => (line.id === id ? { ...line, color: color ?? undefined } : line))
-        )
-        save([{ type: 'set-line-color', id, color }])
-      } else {
-        const { id } = target
-        setNodes((current) =>
-          current.map((node) => (node.id === id ? withColor(node, color ?? undefined) : node))
-        )
-        save([{ type: 'set-node-color', id, color }])
-      }
-    },
-    [save, setNodes]
-  )
-
   // 枠を動かし始めたら、その枠の中にすっかり入っているノードを覚えておき、一緒に動かす
   const startFrameDrag = (dragged: BoardFlowNode[]): void => {
     const anchor = dragged.find((node) => node.type === 'frame')
@@ -343,6 +372,13 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
       anchor === undefined || members.length === 0
         ? null
         : { anchorId: anchor.id, anchorStart: { ...anchor.position }, members }
+  }
+
+  // ドラッグを離したら、動かしたノード（複数のときは全部。枠の中のノードも）の位置を保存する
+  const finishDrag = (dragged: BoardFlowNode[]): void => {
+    const members = moveFrameMembers(dragged)
+    frameDrag.current = null
+    save([...dragged, ...members].map(toGeometryEdit))
   }
 
   /** 枠の動いた量だけ中のノードを動かし、動かした後の中のノードを返す */
@@ -406,18 +442,62 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
     [editingLineId, finishLabel]
   )
 
-  // カードか枠を 1 つだけ、または線を 1 本だけ選んでいるときは、下のバーをその編集にする
+  // 何か選んでいるときは、下のバーをその編集にする
   const selectedNodes = nodes.filter((node) => node.selected)
-  const selectedLine =
-    selectedLineIds.size === 1 && selectedNodes.length === 0
-      ? lines.find((line) => selectedLineIds.has(line.id))
-      : undefined
-  const barTarget: BarTarget | null =
-    selectedNodes.length === 1 && selectedLineIds.size === 0
-      ? { kind: 'node', id: selectedNodes[0].id, color: selectedNodes[0].data.color }
-      : selectedLine !== undefined
-        ? { kind: 'line', line: selectedLine }
-        : null
+  const selectedLines = lines.filter((line) => selectedLineIds.has(line.id))
+  const barSelection: BarSelection | null =
+    selectedNodes.length + selectedLines.length === 0
+      ? null
+      : {
+          nodes: selectedNodes.map((node) => ({ id: node.id, color: node.data.color })),
+          lines: selectedLines
+        }
+
+  // 選んでいるもの全部の色を変える。null なら色を消す
+  const setColor = (color: CanvasColor | null): void => {
+    const nodeIds = new Set(selectedNodes.map((node) => node.id))
+    const lineIds = new Set(selectedLines.map((line) => line.id))
+    setNodes((current) =>
+      current.map((node) => (nodeIds.has(node.id) ? withColor(node, color ?? undefined) : node))
+    )
+    setLines((current) =>
+      current.map((line) => (lineIds.has(line.id) ? { ...line, color: color ?? undefined } : line))
+    )
+    save([
+      ...[...nodeIds].map((id): BoardEdit => ({ type: 'set-node-color', id, color })),
+      ...[...lineIds].map((id): BoardEdit => ({ type: 'set-line-color', id, color }))
+    ])
+  }
+
+  // 選んでいるもの全部を消す。消すと React Flow から onDelete に届く
+  const deleteSelection = (): void => {
+    void deleteElements({
+      nodes: selectedNodes.map(({ id }) => ({ id })),
+      edges: selectedLines.map(({ id }) => ({ id }))
+    })
+  }
+
+  // ノードや線が消えたら、ファイルからも消す。枠を消しても中のノードは残す。
+  // 消したノードにつながる線は、ノードと一緒に消える
+  const onDelete = ({
+    nodes: deletedNodes,
+    edges: deletedEdges
+  }: {
+    nodes: BoardFlowNode[]
+    edges: LineFlowEdge[]
+  }): void => {
+    const nodeIds = new Set(deletedNodes.map((node) => node.id))
+    const lineIds = new Set(deletedEdges.map((edge) => edge.id))
+    const attached = (line: Line): boolean => nodeIds.has(line.fromNode) || nodeIds.has(line.toNode)
+    setLines((current) => current.filter((line) => !lineIds.has(line.id) && !attached(line)))
+    setSelectedLineIds(new Set())
+    save([
+      ...[...nodeIds].map((id): BoardEdit => ({ type: 'remove-node', id })),
+      ...lines
+        .filter((line) => lineIds.has(line.id) && !attached(line))
+        .map((line): BoardEdit => ({ type: 'remove-line', id: line.id }))
+    ])
+  }
 
   return (
     <SaveGeometryContext value={saveGeometry}>
@@ -425,6 +505,7 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
         <LineEditingContext value={lineEditing}>
           <FrameEditingContext value={frameEditing}>
             <ReactFlow
+              ref={flowRef}
               nodes={nodes}
               edges={edges}
               onNodesChange={onNodesChange}
@@ -432,12 +513,27 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
               // 枠を動かすときは、中にすっかり入っているノードも一緒に動かす
               onNodeDragStart={(_event, _node, dragged) => startFrameDrag(dragged)}
               onNodeDrag={(_event, _node, dragged) => moveFrameMembers(dragged)}
-              // ドラッグを離したら、動かしたノード（複数のときは全部。枠の中のノードも）の位置を保存する
-              onNodeDragStop={(_event, _node, dragged) => {
-                const members = moveFrameMembers(dragged)
-                frameDrag.current = null
-                save([...dragged, ...members].map(toGeometryEdit))
+              onNodeDragStop={(_event, _node, dragged) => finishDrag(dragged)}
+              // 四角で選んだあとは、選んだもの全体を囲む四角をつまんで動かす。ノードを動かすときと同じに扱う
+              onSelectionDragStart={(_event, dragged) => startFrameDrag(dragged)}
+              onSelectionDrag={(_event, dragged) => moveFrameMembers(dragged)}
+              onSelectionDragStop={(_event, dragged) => finishDrag(dragged)}
+              // 四角で選び終えたら、両端とも選んだノードにある線を選ぶ
+              onSelectionStart={() => {
+                boxSelecting.current = true
               }}
+              onSelectionEnd={() => {
+                boxSelecting.current = false
+                const selected = new Set(selectedNodes.map((node) => node.id))
+                setSelectedLineIds(
+                  new Set(
+                    lines
+                      .filter((line) => selected.has(line.fromNode) && selected.has(line.toNode))
+                      .map((line) => line.id)
+                  )
+                )
+              }}
+              onDelete={onDelete}
               // カードをダブルクリックすると書き始める。枠の名前の上なら名前を書き始め、
               // 枠の中の空いている所なら、そこにカードを足す
               onNodeDoubleClick={(event, node) => {
@@ -483,8 +579,18 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
               // 線も持ち上げない（持ち上げると、線がラベルの上に描かれて文字に重なる）
               elevateNodesOnSelect={false}
               elevateEdgesOnSelect={false}
-              // 消す操作はまだ作っていないので、Delete・Backspace では消さない
-              deleteKeyCode={null}
+              // 選んだものは Delete か Backspace で消す（書いている途中の欄では文字を消すだけ）
+              deleteKeyCode={['Delete', 'Backspace']}
+              // Shift か ⌘ を押しながらクリックすると、選ぶものに足したり外したりする
+              multiSelectionKeyCode={['Meta', 'Shift']}
+              // 空いている所のドラッグは選ぶ四角（すっかり入ったものを選ぶ）。
+              // トラックパッドの 2 本指で画面が動き、マウスのホイール・ピンチ・⌘＋スクロールで拡大縮小する。
+              // Space を押しながらのドラッグと、中・右ボタンのドラッグでも画面が動く
+              selectionOnDrag
+              panOnScroll
+              panOnDrag={[1, 2]}
+              minZoom={MIN_ZOOM}
+              maxZoom={MAX_ZOOM}
               fitView
               forceColorMode="light"
             >
@@ -493,9 +599,10 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
               <BottomBar
                 onAddCard={addCard}
                 onAddFrame={addFrame}
-                target={barTarget}
+                selection={barSelection}
                 onSetLineEnds={setLineEnds}
                 onSetColor={setColor}
+                onDelete={deleteSelection}
               />
             </ReactFlow>
           </FrameEditingContext>

@@ -1,22 +1,10 @@
-import { contextBridge } from 'electron'
-import { electronAPI } from '@electron-toolkit/preload'
+import { contextBridge, ipcRenderer } from 'electron'
+import type { OpenedFolder } from '../board/board-entry'
 
-// Custom APIs for renderer
-const api = {}
-
-// Use `contextBridge` APIs to expose Electron APIs to
-// renderer only if context isolation is enabled, otherwise
-// just add to the DOM global.
-if (process.contextIsolated) {
-  try {
-    contextBridge.exposeInMainWorld('electron', electronAPI)
-    contextBridge.exposeInMainWorld('api', api)
-  } catch (error) {
-    console.error(error)
-  }
-} else {
-  // @ts-ignore (define in dts)
-  window.electron = electronAPI
-  // @ts-ignore (define in dts)
-  window.api = api
+// 画面から使える API。必要なものだけを window.braincanvas に出す
+const api = {
+  /** フォルダを選ぶ画面を出し、その中の盤面の一覧を返す。やめたら null */
+  openFolder: (): Promise<OpenedFolder | null> => ipcRenderer.invoke('open-folder')
 }
+
+contextBridge.exposeInMainWorld('braincanvas', api)

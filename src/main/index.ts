@@ -1,13 +1,15 @@
-import { app, shell, BrowserWindow, ipcMain } from 'electron'
+import { app, shell, BrowserWindow, dialog, ipcMain } from 'electron'
 import { join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
+import type { OpenedFolder } from '../board/board-entry'
+import { findBoards } from './board-search'
 
 function createWindow(): void {
   // Create the browser window.
   const mainWindow = new BrowserWindow({
-    width: 900,
-    height: 670,
+    width: 1280,
+    height: 800,
     show: false,
     autoHideMenuBar: true,
     ...(process.platform === 'linux' ? { icon } : {}),
@@ -49,8 +51,17 @@ app.whenReady().then(() => {
     optimizer.watchWindowShortcuts(window)
   })
 
-  // IPC test
-  ipcMain.on('ping', () => console.log('pong'))
+  // フォルダを選ぶ画面を出し、その中の盤面の一覧を返す。やめたら null
+  ipcMain.handle('open-folder', async (event): Promise<OpenedFolder | null> => {
+    const window = BrowserWindow.fromWebContents(event.sender)
+    const options = { properties: ['openDirectory' as const] }
+    const result = window
+      ? await dialog.showOpenDialog(window, options)
+      : await dialog.showOpenDialog(options)
+    if (result.canceled || result.filePaths.length === 0) return null
+    const root = result.filePaths[0]
+    return { root, boards: await findBoards(root) }
+  })
 
   createWindow()
 

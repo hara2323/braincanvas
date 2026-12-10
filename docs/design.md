@@ -179,6 +179,7 @@ Tauri から Electron に変えた理由：
 | Markdown の表示 | react-markdown ＋ remark-gfm | 生の HTML は既定で文字として出し、危ない URL も既定で消す |
 | Mermaid の表示 | mermaid | 既定の安全設定が strict で、出力する SVG を DOMPurify で消毒する |
 | キャンバス | @xyflow/react（React Flow） | 「画面の部品」の行のとおり |
+| ボタンなどの見た目 | Tailwind CSS ＋ shadcn/ui（base-nova） | 整った見た目の部品のコードをリポジトリに写して使い、書き換えられる。部品の CLI は使わず、要る部品だけを手で写す（2026-12-10 に追加） |
 | 画面操作のテスト | @playwright/test | Electron を起動して操作と画面の写しができる。Electron への対応は公式に experimental |
 
 採らなかったもの：better-sqlite3（Electron 向けに組み直す手間がかかり、`node:sqlite` で足りる）、chokidar（`fs.watch` で足りる）。

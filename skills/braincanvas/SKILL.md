@@ -38,6 +38,25 @@ BrainCanvas is a desktop canvas app that the user keeps open beside Claude Code.
 
 Card text is Markdown: CommonMark plus GitHub's tables, task lists and strikethrough. A ` ```mermaid ` code block is drawn as a diagram. Raw HTML is shown as plain text, only `http`/`https` links are clickable, and images are not shown yet. The app keeps other node types (`file`, `link`) in the file but does not show them.
 
+## Seeing a board
+
+The JSON does not show what the user sees. Frame contents are decided by position, and the user often groups cards by color, by placement or by lines. To see the board as the app draws it, take pictures:
+
+```sh
+braincanvas shot <board file> [--frame <frame name or id>] [--out <folder>]
+```
+
+- It draws the board with the app's own rendering (cards, frames, lines, colors, Mermaid) without opening a window, writes PNGs into a new folder under `--out` (default: the OS temp folder), and prints one line per image: its path, what it shows, its size and an estimate of its image tokens. Pass your scratchpad as `--out`, then open the images with Read.
+- It reads the file, not the app: text the user is still typing is not shown, and nodes the app has not placed yet (no `x`/`y`) are left out and counted in the output.
+- A board that fits in one image (at 0.5×) comes as one picture. A larger board comes as an overview (scaled down: layout, colors and lines; small text may be unreadable), one image per outermost frame (0.5×, readable) and one for the cards outside frames. Frames are not cut: a frame too large for one image is split into its inner frames, and one without inner frames into a grid.
+- Read the single image or the overview first, then only the frame images you need. `--frame` takes one frame.
+- Take pictures:
+  - when the user says they arranged, grouped or colored things, or asks whether you can see the board;
+  - after you add many cards or move things, before you report, to check that the result is tidy and nothing overlaps;
+  - when the user says the board looks messy or wrong.
+- Pictures show neither ids nor exact text. Read the JSON for anything you will edit.
+- If the command is not available, read the JSON as before.
+
 ## Rules for writing
 
 1. Re-read the file right before you write, and change only what you mean to change (Edit, not a full rewrite). The user may be editing the same board in the app.
@@ -55,7 +74,7 @@ Card text is Markdown: CommonMark plus GitHub's tables, task lists and strikethr
 
 ## Finding what the user points at
 
-The user names elements by frame name or card heading. Search `label` for frames and `text` for cards. To list a frame's contents, compare positions: the nodes whose boxes lie inside the frame's box.
+The user names elements by frame name or card heading. Search `label` for frames and `text` for cards. To list a frame's contents, compare positions: the nodes whose boxes lie inside the frame's box. To see how they are laid out, take `braincanvas shot <board file> --frame <frame name>`.
 
 ## Undo and safety
 
@@ -63,4 +82,4 @@ The app's ⌘Z undoes only the user's own edits, not yours, and there is no vers
 
 ## Writing a document from a board
 
-Read the file. Cards are Markdown. Use frames (by position) for grouping, and lines (`fromNode` → `toNode`, with labels) for relations.
+Read the file. Cards are Markdown. Use frames (by position) for grouping, and lines (`fromNode` → `toNode`, with labels) for relations. Take pictures too, so that grouping by color or placement is not missed.

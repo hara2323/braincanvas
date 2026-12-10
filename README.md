@@ -23,6 +23,7 @@ ln -s "$PWD/skills/braincanvas" ~/.claude/skills/braincanvas
 ## 使い方
 
 - `braincanvas [フォルダ]`：アプリを起動し、フォルダ（省略すると今いるフォルダ）を開く。起動のたびに、このリポジトリのコードをビルドしてから起動する
+- `braincanvas shot <盤面ファイル> [--frame <枠の名前か id>] [--out <フォルダ>]`：窓を出さずに盤面を PNG にして、そのパスを出す。Claude が盤面を見た目どおりに見るためのもの（skill が使い方を教える）。1 枚に収まらない盤面は、全体図と枠ごとの画像に分ける
 - Claude Code には「今の話を盤面にして」などと頼む。Claude が書いた盤面は、一覧の上の ↻ で一覧に出る
 
 ## 開発で動かす

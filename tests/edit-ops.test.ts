@@ -1,0 +1,95 @@
+import { describe, expect, it } from 'vitest'
+import { readEditOps } from '../src/board/edit-ops'
+
+describe('readEditOps', () => {
+  it('JSON Lines・JSON の配列・オブジェクト 1 つのどれでも読む', () => {
+    const lines = [
+      '{"op": "frame", "label": "高い", "in": "入力", "key": "high"}',
+      '',
+      '{"op": "put", "in": "high", "items": ["c1", {"text": "## 新しい", "color": "4", "key": "n"}], "after": "c0"}'
+    ].join('\n')
+    expect(readEditOps(lines)).toEqual({
+      ok: true,
+      ops: [
+        { op: 'frame', label: '高い', in: '入力', position: { at: 'end' }, key: 'high' },
+        {
+          op: 'put',
+          in: 'high',
+          items: ['c1', { text: '## 新しい', color: '4', key: 'n' }],
+          position: { after: 'c0' }
+        }
+      ]
+    })
+    expect(readEditOps('[{"op": "rename", "id": "f", "label": ""}]')).toEqual({
+      ok: true,
+      ops: [{ op: 'rename', id: 'f', label: '' }]
+    })
+    expect(readEditOps('{\n  "op": "color",\n  "id": "c",\n  "color": null\n}')).toEqual({
+      ok: true,
+      ops: [{ op: 'color', id: 'c', color: null }]
+    })
+  })
+
+  it('既定の値を入れる：場所は末尾、delete の contents は false、線の矢印は終わりの端', () => {
+    expect(
+      readEditOps(
+        [
+          '{"op": "put", "items": ["c"], "at": "start"}',
+          '{"op": "delete", "id": "c", "was": "## A"}',
+          '{"op": "line", "from": "a", "to": "b", "label": "答える"}',
+          '{"op": "text", "id": "c", "was": "## A", "text": "## B"}'
+        ].join('\n')
+      )
+    ).toEqual({
+      ok: true,
+      ops: [
+        { op: 'put', items: ['c'], position: { at: 'start' } },
+        { op: 'delete', id: 'c', was: '## A', contents: false },
+        { op: 'line', from: 'a', to: 'b', label: '答える', arrow: 'to' },
+        { op: 'text', id: 'c', was: '## A', text: '## B' }
+      ]
+    })
+  })
+
+  it('読めないものは、何番目の操作か・何行目かを添えて止める', () => {
+    const error = (source: string): string | undefined => {
+      const result = readEditOps(source)
+      return result.ok ? undefined : result.error
+    }
+    expect(error('')).toBe('操作がありません')
+    expect(error('{"op": "put", "items": ["c"]}\n{"op": ')).toBe('2 行目が JSON として読めません')
+    expect(error('[{"op": "put"')).toBe('操作の配列が JSON として読めません')
+    expect(error('{"op": "move", "id": "c"}')).toBe(
+      '1 番目の操作：op は frame・put・delete・text・color・rename・line のどれかにしてください'
+    )
+    expect(error('{"op": "put", "into": "f", "items": ["c"]}')).toBe(
+      '1 番目の操作：put には書けない項目があります：into'
+    )
+    expect(error('{"op": "put", "items": []}')).toBe(
+      '1 番目の操作：items は 1 つ以上の要素の配列にしてください'
+    )
+    expect(error('{"op": "put", "items": [{"txt": "a"}]}')).toBe(
+      '1 番目の操作：items の 1 番目の新しいカードに書けない項目があります：txt'
+    )
+    expect(error('{"op": "put", "items": [{"text": "a", "color": "red"}]}')).toBe(
+      '1 番目の操作：items の 1 番目：color は "1"〜"6" か "#rrggbb" にしてください'
+    )
+    expect(error('{"op": "put", "items": ["c"], "at": "start", "after": "d"}')).toBe(
+      '1 番目の操作：at・after・before は 1 つだけ書いてください：at、after'
+    )
+    expect(error('{"op": "text", "id": "c", "text": "## B"}')).toBe(
+      '1 番目の操作：was がありません'
+    )
+    expect(error('{"op": "color", "id": "c"}')).toBe(
+      '1 番目の操作：color がありません（色を消すときは null）'
+    )
+    expect(error('{"op": "delete", "id": " "}')).toBe('1 番目の操作：id が空です')
+    expect(error('{"op": "delete", "id": "c", "contents": "yes"}')).toBe(
+      '1 番目の操作：contents は true か false にしてください'
+    )
+    expect(error('{"op": "line", "from": "a", "to": "b", "arrow": "left"}')).toBe(
+      '1 番目の操作：arrow は to・from・both・none のどれかにしてください'
+    )
+    expect(error('[1]')).toBe('1 番目の操作：オブジェクトではありません')
+  })
+})

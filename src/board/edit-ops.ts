@@ -1,0 +1,294 @@
+// `braincanvas edit` に渡す操作の読み方。JSON の配列、JSON のオブジェクト 1 つ、または 1 行に 1 つの JSON（JSON Lines）で受け取る。
+// 知らない操作・知らない項目・型の違う値が 1 つでもあれば、どれも当てずに止める（書き間違いで違う所に書かないように）。
+// ノードや線は、id・同じ操作の並びで作ったものの仮の名前（key）・枠の名前で指す（どれを指すかは edit-plan が決める）
+
+import { isCanvasColor, type CanvasColor } from './board-model'
+
+/** 入れる場所。並びの先頭か末尾、または今ある中身の後か前 */
+export type Position = { at: 'start' | 'end' } | { after: string } | { before: string }
+
+/** 新しく作るカード */
+export interface NewCardSpec {
+  text: string
+  color?: CanvasColor
+  key?: string
+}
+
+/** 入れるもの：今あるカードか枠（id・仮の名前・枠の名前）か、新しいカード */
+export type PutItem = string | NewCardSpec
+
+/** 線の矢印の付き方。to は終わりの端だけ（既定）、from は始まりの端だけ、both は両端、none はなし */
+export type LineArrow = 'to' | 'from' | 'both' | 'none'
+
+export type EditOp =
+  | {
+      op: 'frame'
+      label?: string
+      in?: string
+      position: Position
+      color?: CanvasColor
+      key?: string
+    }
+  | { op: 'put'; in?: string; items: PutItem[]; position: Position }
+  | { op: 'delete'; id: string; was?: string; contents: boolean }
+  | { op: 'text'; id: string; was: string; text: string }
+  | { op: 'color'; id: string; color: CanvasColor | null }
+  | { op: 'rename'; id: string; label: string }
+  | {
+      op: 'line'
+      from: string
+      to: string
+      label?: string
+      color?: CanvasColor
+      arrow: LineArrow
+      key?: string
+    }
+
+export type ReadOpsResult = { ok: true; ops: EditOp[] } | { ok: false; error: string }
+
+type JsonObject = Record<string, unknown>
+
+/** 操作ごとの、書いてよい項目 */
+const FIELDS: Record<EditOp['op'], readonly string[]> = {
+  frame: ['label', 'in', 'at', 'after', 'before', 'color', 'key'],
+  put: ['in', 'items', 'at', 'after', 'before'],
+  delete: ['id', 'was', 'contents'],
+  text: ['id', 'was', 'text'],
+  color: ['id', 'color'],
+  rename: ['id', 'label'],
+  line: ['from', 'to', 'label', 'color', 'arrow', 'key']
+}
+
+const ARROWS: readonly string[] = ['to', 'from', 'both', 'none'] satisfies LineArrow[]
+
+/** 操作の並びを読む */
+export function readEditOps(source: string): ReadOpsResult {
+  const values = readJsonValues(source)
+  if (!values.ok) return values
+  if (values.items.length === 0) return { ok: false, error: '操作がありません' }
+  const ops: EditOp[] = []
+  for (const [index, value] of values.items.entries()) {
+    const op = readOp(value)
+    if (typeof op === 'string') return { ok: false, error: `${index + 1} 番目の操作：${op}` }
+    ops.push(op)
+  }
+  return { ok: true, ops }
+}
+
+/** 中身全体を JSON として読み、配列ならその中身を、オブジェクトならそれ 1 つを操作とする。
+ * 全体が JSON でなければ、1 行に 1 つの JSON として読む（空の行は飛ばす） */
+function readJsonValues(
+  source: string
+): { ok: true; items: unknown[] } | { ok: false; error: string } {
+  const trimmed = source.trim()
+  if (trimmed === '') return { ok: true, items: [] }
+  try {
+    const whole: unknown = JSON.parse(trimmed)
+    return { ok: true, items: Array.isArray(whole) ? whole : [whole] }
+  } catch {
+    if (trimmed.startsWith('[')) return { ok: false, error: '操作の配列が JSON として読めません' }
+  }
+  const items: unknown[] = []
+  for (const [index, line] of source.split('\n').entries()) {
+    if (line.trim() === '') continue
+    try {
+      items.push(JSON.parse(line))
+    } catch {
+      return { ok: false, error: `${index + 1} 行目が JSON として読めません` }
+    }
+  }
+  return { ok: true, items }
+}
+
+/** 操作 1 つを読む。読めなければ、わけを返す */
+function readOp(value: unknown): EditOp | string {
+  if (!isObject(value)) return 'オブジェクトではありません'
+  const name = value.op
+  if (typeof name !== 'string' || !Object.hasOwn(FIELDS, name)) {
+    return `op は ${Object.keys(FIELDS).join('・')} のどれかにしてください`
+  }
+  const opName = name as EditOp['op']
+  const unknown = Object.keys(value).filter((key) => key !== 'op' && !FIELDS[opName].includes(key))
+  if (unknown.length > 0) return `${opName} には書けない項目があります：${unknown.join('、')}`
+  const read = new FieldReader(value)
+  const op = buildOp(opName, read)
+  return read.error ?? op
+}
+
+function buildOp(name: EditOp['op'], read: FieldReader): EditOp {
+  switch (name) {
+    case 'frame':
+      return {
+        op: 'frame',
+        ...optional('label', read.text('label')),
+        ...optional('in', read.name('in')),
+        position: read.position(),
+        ...optional('color', read.color('color')),
+        ...optional('key', read.name('key'))
+      }
+    case 'put':
+      return {
+        op: 'put',
+        ...optional('in', read.name('in')),
+        items: read.items(),
+        position: read.position()
+      }
+    case 'delete':
+      return {
+        op: 'delete',
+        id: read.name('id', true) ?? '',
+        ...optional('was', read.text('was')),
+        contents: read.flag('contents')
+      }
+    case 'text':
+      return {
+        op: 'text',
+        id: read.name('id', true) ?? '',
+        was: read.text('was', true) ?? '',
+        text: read.text('text', true) ?? ''
+      }
+    case 'color':
+      return { op: 'color', id: read.name('id', true) ?? '', color: read.colorOrNull('color') }
+    case 'rename':
+      return {
+        op: 'rename',
+        id: read.name('id', true) ?? '',
+        label: read.text('label', true) ?? ''
+      }
+    case 'line':
+      return {
+        op: 'line',
+        from: read.name('from', true) ?? '',
+        to: read.name('to', true) ?? '',
+        ...optional('label', read.text('label')),
+        ...optional('color', read.color('color')),
+        arrow: read.arrow(),
+        ...optional('key', read.name('key'))
+      }
+  }
+}
+
+/** 操作の項目を読む。最初に見つけた誤りを error に残す（誤りがあれば、読んだ値は使わない） */
+class FieldReader {
+  error: string | undefined
+
+  constructor(private readonly value: JsonObject) {}
+
+  private fail(message: string): undefined {
+    this.error ??= message
+    return undefined
+  }
+
+  /** 文字の項目（空でもよい） */
+  text(key: string, required = false): string | undefined {
+    const value = this.value[key]
+    if (value === undefined) return required ? this.fail(`${key} がありません`) : undefined
+    if (typeof value !== 'string') return this.fail(`${key} は文字にしてください`)
+    return value
+  }
+
+  /** 何かを指す名前（id・仮の名前・枠の名前）。空は受けない */
+  name(key: string, required = false): string | undefined {
+    const value = this.text(key, required)
+    if (value !== undefined && value.trim() === '') return this.fail(`${key} が空です`)
+    return value
+  }
+
+  color(key: string): CanvasColor | undefined {
+    const value = this.value[key]
+    if (value === undefined) return undefined
+    if (!isCanvasColor(value)) return this.fail(`${key} は "1"〜"6" か "#rrggbb" にしてください`)
+    return value
+  }
+
+  /** 色の項目（null なら色を消す）。必ず書く */
+  colorOrNull(key: string): CanvasColor | null {
+    if (!Object.hasOwn(this.value, key)) {
+      this.fail(`${key} がありません（色を消すときは null）`)
+      return null
+    }
+    if (this.value[key] === null) return null
+    return this.color(key) ?? null
+  }
+
+  flag(key: string): boolean {
+    const value = this.value[key]
+    if (value === undefined) return false
+    if (typeof value !== 'boolean') {
+      this.fail(`${key} は true か false にしてください`)
+      return false
+    }
+    return value
+  }
+
+  arrow(): LineArrow {
+    const value = this.value.arrow
+    if (value === undefined) return 'to'
+    if (typeof value !== 'string' || !ARROWS.includes(value)) {
+      this.fail(`arrow は ${ARROWS.join('・')} のどれかにしてください`)
+      return 'to'
+    }
+    return value as LineArrow
+  }
+
+  /** 入れる場所。at・after・before のどれか 1 つ（なければ末尾） */
+  position(): Position {
+    const given = ['at', 'after', 'before'].filter((key) => this.value[key] !== undefined)
+    if (given.length > 1) {
+      this.fail(`at・after・before は 1 つだけ書いてください：${given.join('、')}`)
+      return { at: 'end' }
+    }
+    if (given[0] === 'at') {
+      const at = this.value.at
+      if (at !== 'start' && at !== 'end') {
+        this.fail('at は "start" か "end" にしてください')
+        return { at: 'end' }
+      }
+      return { at }
+    }
+    if (given[0] === 'after') return { after: this.name('after') ?? '' }
+    if (given[0] === 'before') return { before: this.name('before') ?? '' }
+    return { at: 'end' }
+  }
+
+  /** put の items：今あるものを指す名前か、新しいカード（text・color・key） */
+  items(): PutItem[] {
+    const value = this.value.items
+    if (!Array.isArray(value) || value.length === 0) {
+      this.fail('items は 1 つ以上の要素の配列にしてください')
+      return []
+    }
+    return value.map((item, index): PutItem => {
+      const where = `items の ${index + 1} 番目`
+      if (typeof item === 'string') {
+        if (item.trim() === '') this.fail(`${where}が空です`)
+        return item
+      }
+      if (!isObject(item)) {
+        this.fail(`${where}は、今あるものを指す文字か、新しいカード（{"text": ...}）にしてください`)
+        return ''
+      }
+      const unknown = Object.keys(item).filter((key) => !['text', 'color', 'key'].includes(key))
+      if (unknown.length > 0) {
+        this.fail(`${where}の新しいカードに書けない項目があります：${unknown.join('、')}`)
+      }
+      const card = new FieldReader(item)
+      const spec: NewCardSpec = {
+        text: card.text('text', true) ?? '',
+        ...optional('color', card.color('color')),
+        ...optional('key', card.name('key'))
+      }
+      if (card.error !== undefined) this.fail(`${where}：${card.error}`)
+      return spec
+    })
+  }
+}
+
+/** 値があるときだけ項目を足す */
+function optional<K extends string, V>(key: K, value: V | undefined): { [P in K]?: V } {
+  return value === undefined ? {} : ({ [key]: value } as { [P in K]: V })
+}
+
+function isObject(value: unknown): value is JsonObject {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}

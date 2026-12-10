@@ -1,5 +1,6 @@
 import { app, shell, BrowserWindow, dialog, ipcMain } from 'electron'
 import { rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
@@ -7,8 +8,18 @@ import type { ChosenFolder, CreatedBoard, OpenedFolder } from '../board/board-en
 import { toBoardEdits, type EditResult } from '../board/board-edit'
 import { createBoardFile, toBoardFolder } from './board-creator'
 import { findBoards } from './board-search'
+import { runShot } from './board-shot'
 import { BoardSync, type ShownBoard } from './board-sync'
 import { launchFolderArg, readLaunchFolder } from './launch-folder'
+import { readShotArgs } from './shot-args'
+
+// 盤面を撮る起動（braincanvas shot）か。撮る起動では窓を出さずに撮って終える
+const shotArgs = readShotArgs(process.argv, Boolean(process.defaultApp))
+if (shotArgs !== null) {
+  // 開いているアプリの保存先（OS ごとのアプリ用の場所）に触れないよう、一時フォルダの中の撮る起動用の場所を使う。
+  // Chromium は終えるときにもここへ書くので、起動ごとに分けると片付けられずに増える。撮る起動で 1 つを使い回す
+  app.setPath('userData', join(tmpdir(), 'braincanvas-shot'))
+}
 
 // 今開いているフォルダで見つけた盤面。画面から読めるのはここにある盤面だけ
 let knownBoardPaths = new Set<string>()
@@ -62,13 +73,41 @@ function createWindow(): void {
     if (event.url !== mainWindow.webContents.getURL()) event.preventDefault()
   })
 
+  void loadRenderer(mainWindow)
+}
+
+/** 窓に画面を読み込む。shot を渡すと、盤面を撮るための画面にする */
+function loadRenderer(window: BrowserWindow, shot = false): Promise<void> {
   // HMR for renderer base on electron-vite cli.
   // Load the remote URL for development or the local html file for production.
   if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
-    mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL'])
-  } else {
-    mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
+    return window.loadURL(process.env['ELECTRON_RENDERER_URL'] + (shot ? '?shot=1' : ''))
   }
+  return window.loadFile(
+    join(__dirname, '../renderer/index.html'),
+    shot ? { query: { shot: '1' } } : {}
+  )
+}
+
+/** 盤面を撮るための窓を、出さずに作って返し、画面を読み込み始める（画面の外で描く。窓の大きさは画面の大きさに縛られない）。
+ * 読み込めなかったときは、窓の did-fail-load で分かる */
+function openShotWindow(width: number, height: number): BrowserWindow {
+  const window = new BrowserWindow({
+    width,
+    height,
+    show: false,
+    useContentSize: true,
+    webPreferences: {
+      preload: join(__dirname, '../preload/index.js'),
+      sandbox: true,
+      offscreen: true
+    }
+  })
+  // 撮るだけなので、新しい窓もほかのページへ移ることも許さない
+  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  window.webContents.on('will-navigate', (event) => event.preventDefault())
+  loadRenderer(window, true).catch(() => undefined)
+  return window
 }
 
 /** 外のブラウザで開いてよい URL（http と https）か */
@@ -85,6 +124,17 @@ function isWebUrl(url: string): boolean {
 // initialization and is ready to create browser windows.
 // Some APIs can only be used after this event occurs.
 app.whenReady().then(() => {
+  // 盤面を撮る起動では、窓を出さずに撮って終える（Mac の Dock にも出さない）
+  if (shotArgs !== null) {
+    app.dock?.hide()
+    if (!shotArgs.ok) {
+      process.stderr.write(`braincanvas: ${shotArgs.error}\n`, () => app.exit(2))
+      return
+    }
+    void runShot(shotArgs.request, openShotWindow)
+    return
+  }
+
   // Set app user model id for windows
   electronApp.setAppUserModelId('com.electron')
 
@@ -215,12 +265,15 @@ app.whenReady().then(() => {
 
 // コマンドから起動したアプリは、Mac でも窓を閉じたら終わる。起動するたびに別のアプリとして動くため、
 // 残ると Dock に並び続け、コマンドもビルドし直さなくなる
-const launchedWithFolder = launchFolderArg(process.argv, Boolean(process.defaultApp)) !== null
+const launchedWithFolder =
+  shotArgs === null && launchFolderArg(process.argv, Boolean(process.defaultApp)) !== null
 
 // Quit when all windows are closed, except on macOS. There, it's common
 // for applications and their menu bar to stay active until the user quits
 // explicitly with Cmd + Q.
+// 盤面を撮る起動は、撮り終えたときに自分で終える
 app.on('window-all-closed', () => {
+  if (shotArgs !== null) return
   if (process.platform !== 'darwin' || launchedWithFolder) {
     app.quit()
   }

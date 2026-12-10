@@ -43,6 +43,12 @@ export interface ShotPlan {
 
 export type ShotPlanResult = { ok: true; plan: ShotPlan } | { ok: false; error: string }
 
+/** 撮るための画面に渡すもの：盤面ファイルの中身と、撮る範囲（この順に撮る） */
+export interface ShotJob {
+  text: string
+  regions: ShotRegion[]
+}
+
 /** 画像のトークン（28px 四方を 1 つと数える） */
 export function imageTokens(pixelWidth: number, pixelHeight: number): number {
   return Math.ceil(pixelWidth / 28) * Math.ceil(pixelHeight / 28)

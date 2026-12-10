@@ -1,9 +1,10 @@
-import { useContext } from 'react'
+import { useContext, useEffect, useRef } from 'react'
 import { NodeResizer, type Node, type NodeProps } from '@xyflow/react'
 import Markdown, { type Components, type ExtraProps } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import MermaidDiagram from './MermaidDiagram'
 import SideHandles from './SideHandles'
+import { CardEditingContext } from './card-editing'
 import { toTint } from './canvas-color'
 import { SaveGeometryContext } from './geometry-save'
 
@@ -51,10 +52,42 @@ function isWebUrl(href: string | undefined): boolean {
   }
 }
 
+interface CardEditorProps {
+  text: string
+  /** 書き終えた（外をクリックしたか Esc）。そのときの中身を渡す */
+  onFinish: (text: string) => void
+}
+
+// カードの中身を書く欄。Markdown をそのまま書く。
+// nodrag・nowheel・nopan で、欄の中の操作がカードの移動や画面の移動にならないようにする
+function CardEditor({ text, onFinish }: CardEditorProps): React.JSX.Element {
+  const ref = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => {
+    // 開いたらすぐ書けるように、最後に入力の位置を置く
+    const area = ref.current
+    if (area === null) return
+    area.focus()
+    area.setSelectionRange(area.value.length, area.value.length)
+  }, [])
+  return (
+    <textarea
+      ref={ref}
+      defaultValue={text}
+      aria-label="カードの中身（Markdown）"
+      className="nodrag nowheel nopan h-full w-full resize-none bg-transparent font-mono text-[13px] leading-relaxed outline-none"
+      onBlur={(event) => onFinish(event.currentTarget.value)}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') event.currentTarget.blur()
+      }}
+    />
+  )
+}
+
 // キャンバスの上のカード。中身の Markdown を整えて出す。色があれば縁をその色にし、面を薄く塗る。
-// 選んでいる間は、縁をつまんで大きさを変えられる
+// 選んでいる間は、縁をつまんで大きさを変えられる。書いている間は、Markdown を書く欄に替わる
 function CardNode({ id, data, selected }: NodeProps<CardFlowNode>): React.JSX.Element {
   const saveGeometry = useContext(SaveGeometryContext)
+  const editing = useContext(CardEditingContext)
   const colorStyle =
     data.color === undefined
       ? undefined
@@ -71,9 +104,16 @@ function CardNode({ id, data, selected }: NodeProps<CardFlowNode>): React.JSX.El
         className="card-markdown h-full w-full overflow-hidden rounded-lg border bg-background p-3 text-sm shadow-sm"
         style={colorStyle}
       >
-        <Markdown remarkPlugins={remarkPlugins} components={components}>
-          {data.text}
-        </Markdown>
+        {editing.editingId === id ? (
+          <CardEditor
+            text={data.text}
+            onFinish={(text) => editing.finish(id, text === data.text ? null : text)}
+          />
+        ) : (
+          <Markdown remarkPlugins={remarkPlugins} components={components}>
+            {data.text}
+          </Markdown>
+        )}
       </div>
       {/* 中身ははみ出しを切るので、線の口はカードの箱の外に置く */}
       <SideHandles />

@@ -7,7 +7,7 @@ import type { ChosenFolder, CreatedBoard, OpenedFolder } from '../board/board-en
 import { toBoardEdits, type EditResult } from '../board/board-edit'
 import { createBoardFile, toBoardFolder } from './board-creator'
 import { findBoards } from './board-search'
-import { BoardSync } from './board-sync'
+import { BoardSync, type ShownBoard } from './board-sync'
 import { launchFolderArg, readLaunchFolder } from './launch-folder'
 
 // 今開いているフォルダで見つけた盤面。画面から読めるのはここにある盤面だけ
@@ -167,33 +167,35 @@ app.whenReady().then(() => {
     }
   )
 
-  // 一覧にある盤面ファイルの中身を返す
-  ipcMain.handle('read-board', async (_event, path: unknown): Promise<string> => {
+  // 一覧にある盤面ファイルの中身と、その番号を返す
+  ipcMain.handle('read-board', async (_event, path: unknown): Promise<ShownBoard> => {
     if (typeof path !== 'string' || !knownBoardPaths.has(path)) {
       throw new Error('一覧にない盤面は読めない')
     }
     return boardSync.read(path)
   })
 
-  // 一覧にある盤面ファイルに、画面での編集を書き込み、それを元に戻す編集（取り消し用）を返す
+  // 一覧にある盤面ファイルに、画面での編集を書き込み、それを元に戻す編集（取り消し用）を返す。
+  // shown は画面が出していた中身の番号。なければ 0 とし、保存の結果をいつも画面に送る（同じに保つ側に倒す）
   ipcMain.handle(
     'edit-board',
-    async (_event, path: unknown, edits: unknown): Promise<EditResult> => {
+    async (_event, path: unknown, edits: unknown, shown: unknown): Promise<EditResult> => {
       if (typeof path !== 'string' || !knownBoardPaths.has(path)) {
         throw new Error('一覧にない盤面には書けない')
       }
-      return boardSync.edit(path, toBoardEdits(edits))
+      return boardSync.edit(path, toBoardEdits(edits), typeof shown === 'number' ? shown : 0)
     }
   )
 
-  // 一覧にある盤面ファイルを見張る。外から変わったら、頼んだ画面に 'board-changed' で中身（読めなければ null）を送る
+  // 一覧にある盤面ファイルを見張る。外から変わったら、頼んだ画面に 'board-changed' で
+  // 中身（読めなければ null）とその番号を送る
   ipcMain.handle('watch-board', (event, path: unknown): void => {
     if (typeof path !== 'string' || !knownBoardPaths.has(path)) {
       throw new Error('一覧にない盤面は見張れない')
     }
     const sender = event.sender
-    boardSync.watch(path, (text) => {
-      if (!sender.isDestroyed()) sender.send('board-changed', path, text)
+    boardSync.watch(path, (text, shown) => {
+      if (!sender.isDestroyed()) sender.send('board-changed', path, text, shown)
     })
   })
 

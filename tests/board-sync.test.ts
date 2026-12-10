@@ -21,8 +21,11 @@ let folder: string
 let path: string
 let sync: BoardSync
 let received: (string | null)[]
-const listener = (text: string | null): void => {
+// 画面が最後に受け取った中身の番号（preload が覚えて保存に添えるもの）
+let shown: number
+const listener = (text: string | null, number: number): void => {
   received.push(text)
+  shown = number
 }
 const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -32,6 +35,7 @@ beforeEach(async () => {
   await writeFile(path, SOURCE, 'utf8')
   sync = new BoardSync()
   received = []
+  shown = 0
 })
 
 afterEach(async () => {
@@ -41,7 +45,9 @@ afterEach(async () => {
 
 /** 画面が読んで、見張りを始めたところまで進める（アプリで盤面を開いたときと同じ順） */
 async function openBoard(): Promise<void> {
-  expect(await sync.read(path)).toBe(SOURCE)
+  const read = await sync.read(path)
+  expect(read).toEqual({ text: SOURCE, shown: 1 })
+  shown = read.shown
   sync.watch(path, listener)
   await wait(QUIET_MS)
   expect(received).toEqual([])
@@ -74,7 +80,7 @@ describe('BoardSync', () => {
 
   it('アプリ自身の保存では届かない', async () => {
     await openBoard()
-    await sync.edit(path, [MOVE])
+    await sync.edit(path, [MOVE], shown)
     await wait(QUIET_MS)
     expect(received).toEqual([])
     expect(JSON.parse(await readFile(path, 'utf8')).nodes[0]).toMatchObject({ x: 40 })
@@ -84,7 +90,7 @@ describe('BoardSync', () => {
     await openBoard()
     await writeFile(path, boardText('外から'), 'utf8')
     // 見張りが確かめる前に保存する
-    await sync.edit(path, [MOVE])
+    await sync.edit(path, [MOVE], shown)
     const written = await readFile(path, 'utf8')
     expect(JSON.parse(written).nodes[0]).toMatchObject({ text: '外から', x: 40 })
     expect(received).toEqual([written])
@@ -97,11 +103,34 @@ describe('BoardSync', () => {
     await writeFile(path, boardText('外から'), 'utf8')
     // 確かめ（外の中身を送る）が先に並び、その後に保存が並ぶ。画面は外の中身を出したときに自分の編集を落としている
     const checked = sync.check(path)
-    const edited = sync.edit(path, [MOVE])
+    const edited = sync.edit(path, [MOVE], shown)
     await Promise.all([checked, edited])
     const written = await readFile(path, 'utf8')
     expect(received).toEqual([boardText('外から'), written])
     expect(JSON.parse(written).nodes[0]).toMatchObject({ text: '外から', x: 40 })
+  })
+
+  it('外の中身を送った後に届いた保存でも、画面がその中身を受け取る前にした編集なら、保存の結果が届く（行き違い）', async () => {
+    await openBoard()
+    const before = shown
+    await writeFile(path, boardText('外から'), 'utf8')
+    await vi.waitFor(() => expect(received).toEqual([boardText('外から')]), { timeout: 3000 })
+    // 画面は外の中身を受け取る前に編集して保存を頼み、その後で外の中身を出して自分の編集を落としている
+    await sync.edit(path, [MOVE], before)
+    const written = await readFile(path, 'utf8')
+    expect(JSON.parse(written).nodes[0]).toMatchObject({ text: '外から', x: 40 })
+    expect(received).toEqual([boardText('外から'), written])
+    expect(shown).toBe(before + 2)
+  })
+
+  it('画面が外の中身を受け取ってからした編集の保存では、結果は届かない', async () => {
+    await openBoard()
+    await writeFile(path, boardText('外から'), 'utf8')
+    await vi.waitFor(() => expect(received).toEqual([boardText('外から')]), { timeout: 3000 })
+    await sync.edit(path, [MOVE], shown)
+    await wait(QUIET_MS)
+    expect(received).toEqual([boardText('外から')])
+    expect(JSON.parse(await readFile(path, 'utf8')).nodes[0]).toMatchObject({ x: 40 })
   })
 
   it('ファイルが消えたら null が届き、また書かれたら中身が届く', async () => {
@@ -116,10 +145,10 @@ describe('BoardSync', () => {
 
   it('読めないファイルで保存が失敗しても、後の読み書きは続けられる', async () => {
     await writeFile(path, '{ 壊れた', 'utf8')
-    await expect(sync.edit(path, [MOVE])).rejects.toThrow()
+    await expect(sync.edit(path, [MOVE], shown)).rejects.toThrow()
     await writeFile(path, SOURCE, 'utf8')
-    await sync.edit(path, [MOVE])
-    expect(JSON.parse(await sync.read(path)).nodes[0]).toMatchObject({ x: 40 })
+    await sync.edit(path, [MOVE], shown)
+    expect(JSON.parse((await sync.read(path)).text).nodes[0]).toMatchObject({ x: 40 })
   })
 
   it('見張りをやめたら届かない', async () => {

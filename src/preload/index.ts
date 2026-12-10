@@ -2,6 +2,12 @@ import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import type { BoardEdit, EditResult } from '../board/board-edit'
 import type { ChosenFolder, CreatedBoard, OpenedFolder } from '../board/board-entry'
 
+// 盤面ごとに、画面が最後に受け取った中身の番号（main が中身を渡すたびに付ける）。保存に添え、
+// main はこれより後に別の中身を渡していたら（行き違って、画面が保存した編集を落としている）、保存の結果も送る。
+// 画面は受け取った中身をすぐ出すので、これを画面が出している中身の番号とみなす
+// （ドラッグ中に届いて出さずに待った中身も、ドラッグを終えたときの保存の後に読み直して出す）
+const shownNumbers = new Map<string, number>()
+
 // 画面から使える API。必要なものだけを window.braincanvas に出す
 const api = {
   /** フォルダを選ぶ画面を出し、その中の盤面の一覧を返す。やめたら null */
@@ -11,16 +17,29 @@ const api = {
   /** 開いたフォルダの中を探し直し、盤面の一覧を作り直して返す */
   reloadBoards: (): Promise<OpenedFolder> => ipcRenderer.invoke('reload-boards'),
   /** 一覧にある盤面ファイルの中身を返す */
-  readBoard: (path: string): Promise<string> => ipcRenderer.invoke('read-board', path),
+  readBoard: (path: string): Promise<string> =>
+    ipcRenderer
+      .invoke('read-board', path)
+      .then(({ text, shown }: { text: string; shown: number }) => {
+        shownNumbers.set(path, shown)
+        return text
+      }),
   /** 一覧にある盤面ファイルに、画面での編集を書き込み、それを元に戻す編集（取り消し用）と、
    * 取り消し用の編集を外から変わった所に当てなかったかを返す */
   editBoard: (path: string, edits: BoardEdit[]): Promise<EditResult> =>
-    ipcRenderer.invoke('edit-board', path, edits),
+    ipcRenderer.invoke('edit-board', path, edits, shownNumbers.get(path) ?? 0),
   /** 一覧にある盤面ファイルを見張る。外から変わったら onChange に中身（読めなければ null）を渡す。
    * 返す関数を呼ぶと見張りをやめる */
   watchBoard: (path: string, onChange: (text: string | null) => void): (() => void) => {
-    const listener = (_event: IpcRendererEvent, changedPath: string, text: string | null): void => {
-      if (changedPath === path) onChange(text)
+    const listener = (
+      _event: IpcRendererEvent,
+      changedPath: string,
+      text: string | null,
+      shown: number
+    ): void => {
+      if (changedPath !== path) return
+      shownNumbers.set(path, shown)
+      onChange(text)
     }
     ipcRenderer.on('board-changed', listener)
     void ipcRenderer.invoke('watch-board', path)

@@ -36,6 +36,7 @@ import {
   toGeometryEdit,
   type BoardFlowNode
 } from './board-flow'
+import { historyFor } from './board-history'
 import { CardEditingContext } from './card-editing'
 import { FrameEditingContext } from './frame-editing'
 import { SaveGeometryContext } from './geometry-save'
@@ -50,6 +51,9 @@ import {
 
 const nodeTypes = { card: CardNode, frame: FrameNode }
 const edgeTypes = { line: LineEdge }
+
+/** 足したばかりのカードや枠の操作の目印。続けて書いた中身や名前を、足したのと 1 回分の操作にまとめる */
+const addedKey = (id: string): string => `add:${id}`
 
 // 足したばかりのカードと枠の大きさ
 const NEW_CARD_SIZE = { width: 260, height: 140 }
@@ -272,19 +276,34 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
   const usedIds = (): Set<string> =>
     new Set([...nodes.map((node) => node.id), ...lines.map((line) => line.id)])
 
+  // ファイルに保存し、それを元に戻す編集（取り消し用）を返す。保存できなければ戻すものはない
   const save = useCallback(
-    (edits: BoardEdit[]) => {
-      if (path === null || edits.length === 0) return
-      window.braincanvas.editBoard(path, edits).then(
-        () => setSaveFailed(false),
-        () => setSaveFailed(true)
+    (edits: BoardEdit[]): Promise<BoardEdit[]> => {
+      if (path === null || edits.length === 0) return Promise.resolve([])
+      return window.braincanvas.editBoard(path, edits).then(
+        (undo) => {
+          setSaveFailed(false)
+          return undo
+        },
+        () => {
+          setSaveFailed(true)
+          return []
+        }
       )
     },
     [path]
   )
+  // 自分の操作として保存し、⌘Z で取り消せるように覚える。key は続きの操作と 1 回分にまとめるための目印
+  const saveStep = useCallback(
+    (edits: BoardEdit[], key?: string) => {
+      if (path === null || edits.length === 0) return
+      historyFor(path).record(save(edits), key)
+    },
+    [path, save]
+  )
   const saveGeometry = useCallback(
-    (id: string, geometry: ResizeParams) => save([{ type: 'set-geometry', id, ...geometry }]),
-    [save]
+    (id: string, geometry: ResizeParams) => saveStep([{ type: 'set-geometry', id, ...geometry }]),
+    [saveStep]
   )
 
   // 画面の座標（client）を真ん中にして空のカードを足し、そのまま書き始める。足したカードは一番上に出る
@@ -309,18 +328,22 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
     setSelectedLineIds(new Set())
     setEditingId(id)
     justAddedId.current = id
-    save([{ type: 'add-card', id, text: '', ...card.position, ...NEW_CARD_SIZE }])
+    saveStep([{ type: 'add-card', id, text: '', ...card.position, ...NEW_CARD_SIZE }], addedKey(id))
   }
 
-  // 書き終えたら表示に戻し、中身が変わっていれば保存する。足したばかりのカードが空のままなら消す
+  // 書き終えたら表示に戻し、中身が変わっていれば保存する。足したばかりのカードが空のままなら消す。
+  // 足したばかりのカードに書いたのは、足したのと 1 回分の操作にする
   const finishEditing = useCallback(
     (id: string, text: string | null) => {
       setEditingId((current) => (current === id ? null : current))
       const justAdded = justAddedId.current === id
       if (justAdded) justAddedId.current = null
+      const history = path === null ? null : historyFor(path)
       if (justAdded && (text ?? '').trim() === '') {
         setNodes((current) => current.filter((node) => node.id !== id))
-        save([{ type: 'remove-node', id }])
+        // 足したことも取り消しの記録に残さない
+        history?.forgetLast(addedKey(id))
+        void save([{ type: 'remove-node', id }])
         return
       }
       if (text === null) return
@@ -329,9 +352,10 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
           node.id === id && node.type === 'card' ? { ...node, data: { ...node.data, text } } : node
         )
       )
-      save([{ type: 'set-text', id, text }])
+      const undo = save([{ type: 'set-text', id, text }])
+      if (!(justAdded && history?.mergeIntoLast(addedKey(id), undo))) history?.record(undo)
     },
-    [save, setNodes]
+    [path, save, setNodes]
   )
   const cardEditing = useMemo(
     () => ({ editingId, finish: finishEditing }),
@@ -364,14 +388,22 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
     })
     setSelectedLineIds(new Set())
     setEditingFrameId(id)
-    save([{ type: 'add-frame', id, label: '', ...frame.position, ...NEW_FRAME_SIZE }])
+    saveStep(
+      [{ type: 'add-frame', id, label: '', ...frame.position, ...NEW_FRAME_SIZE }],
+      addedKey(id)
+    )
   }
 
-  // 枠の名前を書き終えたら表示に戻し、変わっていれば保存する。空白だけなら名前を消す
+  // 枠の名前を書き終えたら表示に戻し、変わっていれば保存する。空白だけなら名前を消す。
+  // 足したばかりの枠に付けた名前は、足したのと 1 回分の操作にする
   const finishFrameLabel = useCallback(
     (id: string, label: string | null) => {
       setEditingFrameId((current) => (current === id ? null : current))
-      if (label === null) return
+      const history = path === null ? null : historyFor(path)
+      if (label === null) {
+        history?.closeLast(addedKey(id))
+        return
+      }
       const next = label.trim() === '' ? undefined : label
       setNodes((current) =>
         current.map((node) =>
@@ -380,9 +412,10 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
             : node
         )
       )
-      save([{ type: 'set-frame-label', id, label }])
+      const undo = save([{ type: 'set-frame-label', id, label }])
+      if (!history?.mergeIntoLast(addedKey(id), undo)) history?.record(undo)
     },
-    [save, setNodes]
+    [path, save, setNodes]
   )
   const frameEditing = useMemo(
     () => ({ editingId: editingFrameId, finish: finishFrameLabel }),
@@ -403,7 +436,7 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
   const finishDrag = (dragged: BoardFlowNode[]): void => {
     const members = moveFrameMembers(dragged)
     frameDrag.current = null
-    save([...dragged, ...members].map(toGeometryEdit))
+    saveStep([...dragged, ...members].map(toGeometryEdit))
   }
 
   /** 枠の動いた量だけ中のノードを動かし、動かした後の中のノードを返す */
@@ -436,7 +469,7 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
       current.map((node) => (node.selected ? { ...node, selected: false } : node))
     )
     setSelectedLineIds(new Set([id]))
-    save([{ type: 'add-line', id, fromNode, toNode }])
+    saveStep([{ type: 'add-line', id, fromNode, toNode }])
   }
 
   const setLineEnds = useCallback(
@@ -444,9 +477,9 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
       setLines((current) =>
         current.map((line) => (line.id === id ? { ...line, fromEnd, toEnd } : line))
       )
-      save([{ type: 'set-line-ends', id, fromEnd, toEnd }])
+      saveStep([{ type: 'set-line-ends', id, fromEnd, toEnd }])
     },
-    [save]
+    [saveStep]
   )
 
   // ラベルを書き終えたら表示に戻し、変わっていれば保存する。空白だけならラベルを消す
@@ -458,9 +491,9 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
       setLines((current) =>
         current.map((line) => (line.id === id ? { ...line, label: next } : line))
       )
-      save([{ type: 'set-line-label', id, label }])
+      saveStep([{ type: 'set-line-label', id, label }])
     },
-    [save]
+    [saveStep]
   )
   const lineEditing = useMemo(
     () => ({ editingId: editingLineId, finish: finishLabel }),
@@ -488,7 +521,7 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
     setLines((current) =>
       current.map((line) => (lineIds.has(line.id) ? { ...line, color: color ?? undefined } : line))
     )
-    save([
+    saveStep([
       ...[...nodeIds].map((id): BoardEdit => ({ type: 'set-node-color', id, color })),
       ...[...lineIds].map((id): BoardEdit => ({ type: 'set-line-color', id, color }))
     ])
@@ -519,7 +552,7 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
         (a, b) => boxesOverlap(boxOf(a), boxOf(b))
       )
     )
-    save([{ type: 'move-nodes', ids, to }])
+    saveStep([{ type: 'move-nodes', ids, to }])
   }
 
   // コピー（⌘C）：選んでいるカードと枠に、選んだ枠の中にすっかり入っているものを足し、両端とも入っている線と一緒に
@@ -571,7 +604,7 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
     })
     setLines((current) => [...current, ...placed.edges])
     setSelectedLineIds(new Set(placed.edges.map((line) => line.id)))
-    save(pasteEdits(placed))
+    saveStep(pasteEdits(placed))
   })
   useEffect(() => {
     const copy = (event: ClipboardEvent): void => onCopy(event)
@@ -585,6 +618,68 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
       document.removeEventListener('cut', cut)
       document.removeEventListener('paste', paste)
     }
+  }, [])
+
+  // 盤面をファイルから読み直して出し直す（取り消し・やり直しの後）。選んでいたもので残っているものは選んだままにする
+  const reload = async (): Promise<void> => {
+    if (path === null) return
+    const board = parseBoard(await window.braincanvas.readBoard(path))
+    setNodes((current) => {
+      const selected = new Set(current.filter((node) => node.selected).map((node) => node.id))
+      return toFlowNodes(board).map((node) =>
+        selected.has(node.id) ? { ...node, selected: true } : node
+      )
+    })
+    setLines(board.edges)
+    const lineIds = new Set(board.edges.map((line) => line.id))
+    setSelectedLineIds((current) => new Set([...current].filter((id) => lineIds.has(id))))
+  }
+
+  // 取り消し・やり直しは 1 つずつ順に行う（続けて押しても順番が入れ替わらないように）
+  const travelQueue = useRef<Promise<void>>(Promise.resolve())
+  const travel = (direction: 'undo' | 'redo'): void => {
+    if (path === null) return
+    const history = historyFor(path)
+    travelQueue.current = travelQueue.current
+      .then(async () => {
+        // 何も変えなかった操作（保存できなかったものなど）は飛ばす
+        for (;;) {
+          const step = direction === 'undo' ? history.takeUndo() : history.takeRedo()
+          if (step === undefined) return
+          const edits = await step
+          if (edits.length === 0) continue
+          const back = save(edits)
+          if (direction === 'undo') history.pushRedo(back)
+          else history.pushUndo(back)
+          await back
+          await reload()
+          return
+        }
+      })
+      .catch(() => setSaveFailed(true))
+  }
+  // ⌘Z で取り消し、⇧⌘Z でやり直す（Windows・Linux では Ctrl+Z、Ctrl+Shift+Z、Ctrl+Y）。
+  // 書いている途中の欄では、文字の取り消し・やり直しに任せる
+  const onUndoKey = useEffectEvent((event: KeyboardEvent) => {
+    if (event.isComposing || event.altKey || isTyping(event.target)) return
+    if (!event.metaKey && !event.ctrlKey) return
+    const key = event.key.toLowerCase()
+    const direction =
+      key === 'z'
+        ? event.shiftKey
+          ? 'redo'
+          : 'undo'
+        : key === 'y' && event.ctrlKey
+          ? 'redo'
+          : null
+    if (direction === null) return
+    event.preventDefault()
+    travel(direction)
+  })
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => onUndoKey(event)
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
   }, [])
 
   // カードか枠を右クリックしたら、メニューを当てるノードを覚える。選んでいるものを右クリックしたら選んでいるもの全部、
@@ -619,7 +714,7 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
     const attached = (line: Line): boolean => nodeIds.has(line.fromNode) || nodeIds.has(line.toNode)
     setLines((current) => current.filter((line) => !lineIds.has(line.id) && !attached(line)))
     setSelectedLineIds(new Set())
-    save([
+    saveStep([
       ...[...nodeIds].map((id): BoardEdit => ({ type: 'remove-node', id })),
       ...lines
         .filter((line) => lineIds.has(line.id) && !attached(line))

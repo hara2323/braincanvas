@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
   applyBoardEdits,
+  applyBoardEditsWithUndo,
   createId,
   moveInStack,
   toBoardEdits,
+  type BoardEdit,
   type StackMove
 } from '../src/board/board-edit'
 
@@ -329,7 +331,161 @@ describe('applyBoardEdits の move-nodes', () => {
   })
 })
 
+describe('applyBoardEditsWithUndo', () => {
+  // アプリが扱わない項目（custom）や種類（file）も入れた盤面
+  const source =
+    JSON.stringify(
+      {
+        nodes: [
+          { id: 'g', type: 'group', label: '枠', x: 0, y: 0, width: 500, height: 300, custom: 1 },
+          { id: 'a', type: 'text', text: 'A', x: 20, y: 20, width: 100, height: 60, color: '1' },
+          { id: 'b', type: 'text', text: 'B', x: 60, y: 40, width: 100, height: 60 },
+          { id: 'f', type: 'file', file: 'notes.md', x: 600, y: 0, width: 100, height: 60 }
+        ],
+        edges: [
+          {
+            id: 'ab',
+            fromNode: 'a',
+            fromSide: 'right',
+            toNode: 'b',
+            fromEnd: 'arrow',
+            label: 'L',
+            x: 1
+          },
+          { id: 'bf', fromNode: 'b', toNode: 'f' }
+        ],
+        custom: true
+      },
+      null,
+      2
+    ) + '\n'
+  const batches: [string, BoardEdit[]][] = [
+    ['位置と大きさ', [{ type: 'set-geometry', id: 'a', x: 5, y: 6, width: 70, height: 80 }]],
+    [
+      'カードを足して色を付ける',
+      [
+        { type: 'add-card', id: 'n', text: 'N', x: 0, y: 0, width: 10, height: 10 },
+        { type: 'set-node-color', id: 'n', color: '2' }
+      ]
+    ],
+    [
+      '枠を足す',
+      [{ type: 'add-frame', id: 'm', label: '名前', x: 0, y: 0, width: 10, height: 10 }]
+    ],
+    ['枠の名前を変える', [{ type: 'set-frame-label', id: 'g', label: '新しい名前' }]],
+    ['枠の名前を消す', [{ type: 'set-frame-label', id: 'g', label: ' ' }]],
+    [
+      '色を消す・線に色を付ける',
+      [
+        { type: 'set-node-color', id: 'a', color: null },
+        { type: 'set-line-color', id: 'ab', color: '3' }
+      ]
+    ],
+    ['最前面へ', [{ type: 'move-nodes', ids: ['a'], to: 'front' }]],
+    ['1 つ背面へ', [{ type: 'move-nodes', ids: ['b'], to: 'backward' }]],
+    ['書く', [{ type: 'set-text', id: 'a', text: '書き直した' }]],
+    ['カードを消す（つながる線も消える）', [{ type: 'remove-node', id: 'b' }]],
+    [
+      'まとめて消す',
+      [
+        { type: 'remove-node', id: 'a' },
+        { type: 'remove-node', id: 'g' },
+        { type: 'remove-line', id: 'bf' }
+      ]
+    ],
+    [
+      '線を足して矢印とラベル',
+      [
+        { type: 'add-line', id: 'l', fromNode: 'a', toNode: 'g' },
+        { type: 'set-line-ends', id: 'l', fromEnd: 'arrow', toEnd: 'none' },
+        { type: 'set-line-label', id: 'l', label: 'ラベル' }
+      ]
+    ],
+    [
+      '線の矢印とラベルを戻す',
+      [
+        { type: 'set-line-ends', id: 'ab', fromEnd: 'none', toEnd: 'arrow' },
+        { type: 'set-line-label', id: 'ab', label: '' }
+      ]
+    ]
+  ]
+
+  it.each(batches)(
+    '%s：戻すと元のファイルと同じになり、もう一度戻す（やり直す）と編集後と同じになる',
+    (_name, edits) => {
+      const after = applyBoardEditsWithUndo(source, edits)
+      expect(after.text).not.toBe(source)
+      const back = applyBoardEditsWithUndo(after.text, after.undo)
+      expect(back.text).toBe(source)
+      const redo = applyBoardEditsWithUndo(back.text, back.undo)
+      expect(redo.text).toBe(after.text)
+    }
+  )
+
+  it('戻すのは自分が変えた所だけ。あとから外で変えた所は残す', () => {
+    const after = applyBoardEditsWithUndo(source, [{ type: 'set-text', id: 'a', text: '自分' }])
+    const outside = JSON.parse(after.text)
+    outside.nodes[2].text = '外で書いた'
+    outside.nodes.push({ id: 'z', type: 'text', text: 'Z', x: 0, y: 0, width: 1, height: 1 })
+    const back = JSON.parse(applyBoardEdits(JSON.stringify(outside), after.undo))
+    expect(back.nodes.map((node: { text?: string }) => node.text)).toEqual([
+      undefined,
+      'A',
+      '外で書いた',
+      undefined,
+      'Z'
+    ])
+  })
+
+  it('並びを戻しても、あとから外で足したノードの位置は変えない', () => {
+    const after = applyBoardEditsWithUndo(source, [{ type: 'move-nodes', ids: ['a'], to: 'front' }])
+    const outside = JSON.parse(after.text)
+    outside.nodes.splice(1, 0, {
+      id: 'z',
+      type: 'text',
+      text: 'Z',
+      x: 0,
+      y: 0,
+      width: 1,
+      height: 1
+    })
+    const back = JSON.parse(applyBoardEdits(JSON.stringify(outside), after.undo))
+    expect(back.nodes.map((node: { id: string }) => node.id)).toEqual(['g', 'z', 'a', 'b', 'f'])
+  })
+
+  it('戻す相手が外で消えていたら、その分は何もしない。線は両端のノードがなければ戻さない', () => {
+    const removed = applyBoardEditsWithUndo(source, [{ type: 'remove-node', id: 'b' }])
+    const edited = applyBoardEditsWithUndo(source, [{ type: 'set-text', id: 'a', text: 'x' }])
+    const withoutA = applyBoardEdits(source, [{ type: 'remove-node', id: 'a' }])
+    // b を戻しても、線 ab は a がないので戻らない。a の中身を戻す編集は捨てる
+    const back = JSON.parse(applyBoardEdits(withoutA, [...removed.undo, ...edited.undo]))
+    expect(back.nodes.map((node: { id: string }) => node.id)).toEqual(['g', 'b', 'f'])
+    expect(back.edges.map((line: { id: string }) => line.id)).toEqual(['bf'])
+  })
+})
+
 describe('toBoardEdits', () => {
+  it('取り消しの編集を受け取る。戻せる項目でないもの（id や type）は受け取らない', () => {
+    const edits = [
+      { type: 'restore-node', node: { id: 'a', type: 'text', extra: 1 }, index: 2 },
+      { type: 'restore-line', line: { id: 'l', fromNode: 'a', toNode: 'b' }, index: 0 },
+      { type: 'restore-order', ids: ['b', 'a'] },
+      {
+        type: 'restore-fields',
+        target: 'node',
+        id: 'a',
+        set: { text: 'A' },
+        unset: ['color'],
+        order: ['id', 'text']
+      }
+    ]
+    expect(toBoardEdits(edits)).toEqual(edits)
+    const restore = { type: 'restore-fields', target: 'node', id: 'a', unset: [], order: [] }
+    expect(() => toBoardEdits([{ ...restore, set: { id: 'b' } }])).toThrow()
+    expect(() => toBoardEdits([{ ...restore, set: {}, unset: ['type'] }])).toThrow()
+    expect(() => toBoardEdits([{ type: 'restore-node', node: { id: 'a' }, index: -1 }])).toThrow()
+  })
+
   it('重なりの順の移し先は、front・forward・backward・back だけを受け取る', () => {
     for (const to of ['front', 'forward', 'backward', 'back']) {
       expect(toBoardEdits([{ type: 'move-nodes', ids: ['a'], to }])).toEqual([

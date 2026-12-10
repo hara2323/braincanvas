@@ -8,8 +8,8 @@ const api = {
   openFolder: (): Promise<OpenedFolder | null> => ipcRenderer.invoke('open-folder'),
   /** 一覧にある盤面ファイルの中身を返す */
   readBoard: (path: string): Promise<string> => ipcRenderer.invoke('read-board', path),
-  /** 一覧にある盤面ファイルに、画面での編集を書き込む */
-  editBoard: (path: string, edits: BoardEdit[]): Promise<void> =>
+  /** 一覧にある盤面ファイルに、画面での編集を書き込み、それを元に戻す編集（取り消し用）を返す */
+  editBoard: (path: string, edits: BoardEdit[]): Promise<BoardEdit[]> =>
     ipcRenderer.invoke('edit-board', path, edits)
 }
 

@@ -4,7 +4,7 @@ import { join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 import type { OpenedFolder } from '../board/board-entry'
-import { toBoardEdits } from '../board/board-edit'
+import { toBoardEdits, type BoardEdit } from '../board/board-edit'
 import { findBoards } from './board-search'
 import { editBoardFile } from './board-writer'
 
@@ -96,13 +96,16 @@ app.whenReady().then(() => {
     return readFile(path, 'utf8')
   })
 
-  // 一覧にある盤面ファイルに、画面での編集を書き込む
-  ipcMain.handle('edit-board', async (_event, path: unknown, edits: unknown): Promise<void> => {
-    if (typeof path !== 'string' || !knownBoardPaths.has(path)) {
-      throw new Error('一覧にない盤面には書けない')
+  // 一覧にある盤面ファイルに、画面での編集を書き込み、それを元に戻す編集（取り消し用）を返す
+  ipcMain.handle(
+    'edit-board',
+    async (_event, path: unknown, edits: unknown): Promise<BoardEdit[]> => {
+      if (typeof path !== 'string' || !knownBoardPaths.has(path)) {
+        throw new Error('一覧にない盤面には書けない')
+      }
+      return editBoardFile(path, toBoardEdits(edits))
     }
-    await editBoardFile(path, toBoardEdits(edits))
-  })
+  )
 
   createWindow()
 

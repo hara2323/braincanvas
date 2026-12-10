@@ -6,6 +6,7 @@ import { indentUnit } from '@codemirror/language'
 import { EditorState, type Extension } from '@codemirror/state'
 import { EditorView, keymap } from '@codemirror/view'
 import { editorLook } from './editor-look'
+import { renumberOnEdit } from './list-numbering'
 import { markdownFormatKeymap } from './markdown-commands'
 
 interface CardEditorProps {
@@ -21,13 +22,15 @@ const CLOSE_BRACKETS = ['(', '[', '{', '"']
 const INDENT = '    '
 
 /** カードの入力欄で使う CodeMirror の機能。
- * Markdown の書き方の補助（リストを Enter で続ける・番号の振り直し・印だけの行の Backspace・
+ * Markdown の書き方の補助（リストを Enter で続ける・印だけの行の Backspace・
  * 選んだ文字に URL を貼るとリンク）は lang-markdown が受け持つ */
 function cardEditorExtensions(): Extension {
   return [
     // 表・打ち消し線・チェックリストも色分けするため、GitHub 式の Markdown として読む。
     // 生の HTML は表示しないので、HTML のタグの補完は入れない
     markdown({ base: markdownLanguage, completeHTMLTags: false }),
+    // 表示は番号を 1 つずつ数えて出すので、書いた番号もそれに合わせる
+    renumberOnEdit,
     history(),
     closeBrackets(),
     EditorState.languageData.of(() => [{ closeBrackets: { brackets: CLOSE_BRACKETS } }]),

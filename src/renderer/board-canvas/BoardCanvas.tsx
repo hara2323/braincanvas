@@ -48,7 +48,7 @@ import { CardEditingContext } from '../board-elements/card-editing'
 import { FrameEditingContext } from '../board-elements/frame-editing'
 import { SaveGeometryContext } from '../board-elements/geometry-save'
 import { LineEditingContext } from '../board-elements/line-editing'
-import { isMouseWheel } from './scroll-device'
+import { MAX_ZOOM, MIN_ZOOM, useWheelZoom } from './use-wheel-zoom'
 import {
   ContextMenu,
   ContextMenuContent,
@@ -65,11 +65,6 @@ const addedKey = (id: string): string => `add:${id}`
 // 足したばかりのカードと枠の大きさ
 const NEW_CARD_SIZE = { width: 260, height: 140 }
 const NEW_FRAME_SIZE = { width: 480, height: 320 }
-
-// 拡大の範囲（React Flow の既定と同じ）と、マウスのホイールでの拡大の速さ（React Flow のスクロールでの拡大と同じ）
-const MIN_ZOOM = 0.5
-const MAX_ZOOM = 2
-const WHEEL_ZOOM_SPEED = 0.002
 
 // 線を枠につなぐのは、枠の縁からこの幅（画面の px）までの内側か、枠の名前の上で離したときだけ
 const FRAME_EDGE_MARGIN = 16
@@ -201,45 +196,11 @@ function BoardView({ path, initialNodes, initialLines }: BoardViewProps): React.
   const [menuNodeIds, setMenuNodeIds] = useState<string[]>([])
   // 足したばかりで、まだ書き終えていないカード。空のまま書き終えたら消す
   const justAddedId = useRef<string | null>(null)
-  const { screenToFlowPosition, deleteElements, getViewport, setViewport } = useReactFlow<
-    BoardFlowNode,
-    LineFlowEdge
-  >()
+  const { screenToFlowPosition, deleteElements } = useReactFlow<BoardFlowNode, LineFlowEdge>()
   const flowRef = useRef<HTMLDivElement>(null)
   // マウスが盤面の上にあるときの位置（画面の座標）。盤面の外なら null。貼る場所に使う
   const pointer = useRef<XYPosition | null>(null)
-
-  // マウスのホイールは、ポインタの所を中心に拡大・縮小する。トラックパッドの 2 本指は React Flow が画面を動かす
-  // （panOnScroll）。ピンチと ⌘＋スクロールは React Flow が拡大・縮小する。
-  // React Flow より先に受けるため、キャンバスの外枠で捕まえ、マウスのホイールなら React Flow に渡さない
-  useEffect(() => {
-    const flow = flowRef.current
-    if (flow === null) return
-    const onWheel = (event: WheelEvent): void => {
-      if (event.ctrlKey || event.metaKey) return
-      if (event.target instanceof Element && event.target.closest('.nowheel') !== null) return
-      if (!isMouseWheel(event as WheelEvent & { wheelDeltaX?: number; wheelDeltaY?: number })) {
-        return
-      }
-      event.preventDefault()
-      event.stopPropagation()
-      const { x, y, zoom } = getViewport()
-      const box = flow.getBoundingClientRect()
-      const pointerX = event.clientX - box.left
-      const pointerY = event.clientY - box.top
-      const next = Math.min(
-        MAX_ZOOM,
-        Math.max(MIN_ZOOM, zoom * 2 ** (-event.deltaY * WHEEL_ZOOM_SPEED))
-      )
-      void setViewport({
-        x: pointerX - ((pointerX - x) * next) / zoom,
-        y: pointerY - ((pointerY - y) * next) / zoom,
-        zoom: next
-      })
-    }
-    flow.addEventListener('wheel', onWheel, { capture: true, passive: false })
-    return () => flow.removeEventListener('wheel', onWheel, { capture: true })
-  }, [getViewport, setViewport])
+  useWheelZoom(flowRef)
 
   // nodeIds のノードと lineIds の線だけを選ぶ。下のバーはその編集になり、何も選ばなければ「足す」に戻る
   const selectOnly = useCallback(

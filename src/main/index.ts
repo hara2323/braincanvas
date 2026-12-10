@@ -4,7 +4,9 @@ import { join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 import type { OpenedFolder } from '../board/board-entry'
+import { toBoardEdits } from '../board/board-edit'
 import { findBoards } from './board-search'
+import { editBoardFile } from './board-writer'
 
 // 今開いているフォルダで見つけた盤面。画面から読めるのはここにある盤面だけ
 let knownBoardPaths = new Set<string>()
@@ -92,6 +94,14 @@ app.whenReady().then(() => {
       throw new Error('一覧にない盤面は読めない')
     }
     return readFile(path, 'utf8')
+  })
+
+  // 一覧にある盤面ファイルに、画面での編集を書き込む
+  ipcMain.handle('edit-board', async (_event, path: unknown, edits: unknown): Promise<void> => {
+    if (typeof path !== 'string' || !knownBoardPaths.has(path)) {
+      throw new Error('一覧にない盤面には書けない')
+    }
+    await editBoardFile(path, toBoardEdits(edits))
   })
 
   createWindow()

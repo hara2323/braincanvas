@@ -1,6 +1,7 @@
-// 盤面を React Flow のノードと線にする（今は見るだけ）
+// 盤面と React Flow の間の変換
 import { MarkerType, type Edge } from '@xyflow/react'
-import type { Board, BoardNode, LineSide } from '../../../board/board-model'
+import type { SetGeometryEdit } from '../../../board/board-edit'
+import type { Board, Line, LineSide } from '../../../board/board-model'
 import type { CardFlowNode } from './CardNode'
 import type { FrameFlowNode } from './FrameNode'
 import { toCssColor } from './canvas-color'
@@ -8,6 +9,13 @@ import { toCssColor } from './canvas-color'
 export type BoardFlowNode = CardFlowNode | FrameFlowNode
 
 const LINE_COLOR = '#71717a' // 色のない線は灰色
+
+interface Box {
+  x: number
+  y: number
+  width: number
+  height: number
+}
 
 /** 盤面のカードと枠をノードにする。枠は線とカードの下に出す */
 export function toFlowNodes(board: Board): BoardFlowNode[] {
@@ -26,12 +34,12 @@ export function toFlowNodes(board: Board): BoardFlowNode[] {
   })
 }
 
-/** 盤面の線を React Flow の線にする。端の矢印、ラベル、色をつける */
-export function toFlowEdges(board: Board): Edge[] {
-  const nodesById = new Map(board.nodes.map((node) => [node.id, node]))
-  return board.edges.flatMap((line): Edge[] => {
-    const from = nodesById.get(line.fromNode)
-    const to = nodesById.get(line.toNode)
+/** 盤面の線を React Flow の線にする。辺の指定がない線は、今のノードの位置から向き合う辺を選ぶ */
+export function toFlowEdges(lines: Line[], nodes: BoardFlowNode[]): Edge[] {
+  const boxes = new Map(nodes.map((node) => [node.id, toBox(node)]))
+  return lines.flatMap((line): Edge[] => {
+    const from = boxes.get(line.fromNode)
+    const to = boxes.get(line.toNode)
     if (from === undefined || to === undefined) return []
     const [fromSide, toSide] = facingSides(from, to)
     const color = toCssColor(line.color) ?? LINE_COLOR
@@ -55,8 +63,22 @@ export function toFlowEdges(board: Board): Edge[] {
   })
 }
 
-/** 辺の指定がない線は、2 つのノードの中心の向きから、向かい合う辺を選ぶ */
-function facingSides(from: BoardNode, to: BoardNode): [LineSide, LineSide] {
+/** ノードの今の位置と大きさを、保存する編集にする */
+export function toGeometryEdit(node: BoardFlowNode): SetGeometryEdit {
+  return { type: 'set-geometry', id: node.id, ...toBox(node) }
+}
+
+function toBox(node: BoardFlowNode): Box {
+  return {
+    x: node.position.x,
+    y: node.position.y,
+    width: node.width ?? node.measured?.width ?? 0,
+    height: node.height ?? node.measured?.height ?? 0
+  }
+}
+
+/** 2 つのノードの中心の向きから、向かい合う辺を選ぶ */
+function facingSides(from: Box, to: Box): [LineSide, LineSide] {
   const dx = to.x + to.width / 2 - (from.x + from.width / 2)
   const dy = to.y + to.height / 2 - (from.y + from.height / 2)
   if (Math.abs(dx) >= Math.abs(dy)) return dx >= 0 ? ['right', 'left'] : ['left', 'right']

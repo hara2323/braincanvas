@@ -1,9 +1,11 @@
-import type { Node, NodeProps } from '@xyflow/react'
+import { useContext } from 'react'
+import { NodeResizer, type Node, type NodeProps } from '@xyflow/react'
 import Markdown, { type Components, type ExtraProps } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import MermaidDiagram from './MermaidDiagram'
 import SideHandles from './SideHandles'
 import { toTint } from './canvas-color'
+import { SaveGeometryContext } from './geometry-save'
 
 export type CardFlowNode = Node<{ text: string; color?: string }, 'card'>
 
@@ -49,14 +51,22 @@ function isWebUrl(href: string | undefined): boolean {
   }
 }
 
-// キャンバスの上のカード。中身の Markdown を整えて出す。色があれば縁をその色にし、面を薄く塗る
-function CardNode({ data }: NodeProps<CardFlowNode>): React.JSX.Element {
+// キャンバスの上のカード。中身の Markdown を整えて出す。色があれば縁をその色にし、面を薄く塗る。
+// 選んでいる間は、縁をつまんで大きさを変えられる
+function CardNode({ id, data, selected }: NodeProps<CardFlowNode>): React.JSX.Element {
+  const saveGeometry = useContext(SaveGeometryContext)
   const colorStyle =
     data.color === undefined
       ? undefined
       : { borderColor: data.color, backgroundColor: toTint(data.color, 10) }
   return (
     <>
+      <NodeResizer
+        isVisible={selected}
+        minWidth={120}
+        minHeight={60}
+        onResizeEnd={(_event, geometry) => saveGeometry(id, geometry)}
+      />
       <div
         className="card-markdown h-full w-full overflow-hidden rounded-lg border bg-background p-3 text-sm shadow-sm"
         style={colorStyle}

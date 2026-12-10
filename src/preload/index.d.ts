@@ -1,3 +1,4 @@
+import type { BoardEdit } from '../board/board-edit'
 import type { OpenedFolder } from '../board/board-entry'
 
 declare global {
@@ -6,6 +7,7 @@ declare global {
     braincanvas: {
       openFolder(): Promise<OpenedFolder | null>
       readBoard(path: string): Promise<string>
+      editBoard(path: string, edits: BoardEdit[]): Promise<void>
     }
   }
 }

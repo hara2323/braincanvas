@@ -10,6 +10,7 @@ import { createBoardFile, toBoardFolder } from './board-creator'
 import { findBoards } from './board-search'
 import { BoardSync, type ShownBoard } from './board-sync'
 import { readCommandArgs, type CommandRequest } from './commands/command-args'
+import { runOutline } from './commands/outline-command'
 import { runShot } from './commands/shot-command'
 import { launchFolderArg, readLaunchFolder } from './launch-folder'
 
@@ -115,6 +116,9 @@ function runCommand(request: CommandRequest): void {
   switch (request.command) {
     case 'shot':
       void runShot(request, openShotWindow)
+      return
+    case 'outline':
+      void runOutline(request)
       return
   }
 }

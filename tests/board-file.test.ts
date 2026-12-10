@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { parseBoard } from '../src/board/board-file'
+import { countUnreadNodes, parseBoard } from '../src/board/board-file'
 
 const fixture = (path: string): string =>
   readFileSync(new URL(`./fixtures/sample-repo/${path}`, import.meta.url), 'utf8')
@@ -84,5 +84,22 @@ describe('parseBoard', () => {
       ['c', undefined],
       ['g', 'h']
     ])
+  })
+})
+
+describe('countUnreadNodes', () => {
+  it('カードと枠のほかの種類のノード（file・link など）と、形の崩れたノードを数える', () => {
+    const source = JSON.stringify({
+      nodes: [
+        { id: 'a', type: 'text', text: '' },
+        { id: 'b', type: 'group' },
+        { id: 'c', type: 'file', file: 'x.md' },
+        { id: 'd', type: 'link', url: 'https://example.com' },
+        'not a node'
+      ],
+      edges: []
+    })
+    expect(countUnreadNodes(source)).toBe(3)
+    expect(countUnreadNodes('{}')).toBe(0)
   })
 })

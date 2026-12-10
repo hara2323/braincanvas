@@ -1,18 +1,22 @@
 #!/usr/bin/env bash
 # braincanvas [フォルダ]
 # braincanvas shot <盤面ファイル> [--frame <枠の名前か id>] [--out <フォルダ>]
+# braincanvas outline <盤面ファイル> [--frame <枠の名前か id>] [--text]
 # BrainCanvas をこのリポジトリのコードからビルドして起動し、フォルダを開く。
 # フォルダを省略すると、今いるフォルダを開く。
 # アプリが立ち上がったら、ターミナルはすぐ戻る。
 # shot は、窓を出さずに盤面を PNG にして、そのパスを出す（Claude が盤面を見るため）
+# outline は、枠の入れ子と中身・線をテキストにして出す（Claude が座標を計算せずに盤面を読むため）
 set -euo pipefail
 
 usage() {
   echo "使い方: braincanvas [フォルダ]"
   echo "        braincanvas shot <盤面ファイル> [--frame <枠の名前か id>] [--out <フォルダ>]"
+  echo "        braincanvas outline <盤面ファイル> [--frame <枠の名前か id>] [--text]"
   echo "  フォルダを省略すると、今いるフォルダを開きます"
   echo "  shot は盤面を PNG にして、そのパスを出します。1 枚に収まらない盤面は、枠ごとに分けて撮ります"
   echo "  （--out を省略すると OS の一時フォルダに書きます）"
+  echo "  outline は枠の入れ子と中身・線をテキストにして出します。--text でカードの文を全部出します"
 }
 
 # ~/.local/bin などのリンクから呼ばれるので、リンクをたどってこのリポジトリを探す
@@ -76,7 +80,7 @@ electron=$(cd "$repo" && node -p "require('electron')")
 # （ほかの途中のコマンドの起動があれば、ビルドし直さない。同時にビルドし直すときは 1 つだけがビルドする）。
 # 引数はそのままアプリに渡す（相対パスは、ここで今いるフォルダからとして読む）
 case "${1:-}" in
-  shot)
+  shot | outline)
     case "${2:-}" in
       "" | -h | --help)
         usage

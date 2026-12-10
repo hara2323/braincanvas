@@ -24,6 +24,26 @@ describe('readCommandArgs', () => {
     })
   })
 
+  it('outline：盤面ファイルと、--frame・--text を読む', () => {
+    expect(readCommandArgs(argv('outline', '/b/x.canvas'), true)).toEqual({
+      ok: true,
+      request: { command: 'outline', board: '/b/x.canvas', text: false }
+    })
+    expect(
+      readCommandArgs(argv('outline', '--text', '/b/x.canvas', '--frame', '入力'), true)
+    ).toEqual({
+      ok: true,
+      request: { command: 'outline', board: '/b/x.canvas', frame: '入力', text: true }
+    })
+  })
+
+  it('ほかのコマンドのオプションは、そのコマンドでは受けない（Chromium の引数とみなして飛ばす）', () => {
+    expect(readCommandArgs(argv('outline', '/b/x.canvas', '--out', '/tmp/s'), true)).toEqual({
+      ok: false,
+      error: '盤面ファイルは 1 つだけ指定してください: /b/x.canvas /tmp/s'
+    })
+  })
+
   it('入口のない起動（パッケージにしたアプリ）でも読み、Chromium の引数は飛ばす', () => {
     expect(readCommandArgs(['/App', '--no-sandbox', 'shot', '/b/x.canvas'], false)).toEqual({
       ok: true,

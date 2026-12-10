@@ -12,7 +12,17 @@ export interface ShotRequest {
   out?: string
 }
 
-export type CommandRequest = ShotRequest
+/** 盤面の中身をテキストにする頼み。`braincanvas outline <盤面ファイル> [--frame <枠の名前か id>] [--text]` */
+export interface OutlineRequest {
+  command: 'outline'
+  board: string
+  /** 出す枠の名前か id。なければ盤面全体 */
+  frame?: string
+  /** カードの文を全部出すか（出さなければ 1 行目だけ） */
+  text: boolean
+}
+
+export type CommandRequest = ShotRequest | OutlineRequest
 
 export type CommandArgs = { ok: true; request: CommandRequest } | { ok: false; error: string }
 
@@ -20,7 +30,14 @@ type CommandName = CommandRequest['command']
 
 /** コマンドごとの、値をとるオプション */
 const VALUE_OPTIONS: Record<CommandName, readonly string[]> = {
-  shot: ['--frame', '--out']
+  shot: ['--frame', '--out'],
+  outline: ['--frame']
+}
+
+/** コマンドごとの、値をとらないオプション */
+const FLAG_OPTIONS: Record<CommandName, readonly string[]> = {
+  shot: [],
+  outline: ['--text']
 }
 
 function isCommandName(value: string): value is CommandName {
@@ -41,6 +58,7 @@ export function readCommandArgs(argv: readonly string[], defaultApp: boolean): C
   if (start < 0 || !isCommandName(name)) return null
   const positional: string[] = []
   const values: Record<string, string> = {}
+  const flags = new Set<string>()
   const rest = args.slice(start + 1)
   for (let i = 0; i < rest.length; i++) {
     const arg = rest[i]
@@ -51,6 +69,8 @@ export function readCommandArgs(argv: readonly string[], defaultApp: boolean): C
       }
       values[arg] = value
       i++
+    } else if (FLAG_OPTIONS[name].includes(arg)) {
+      flags.add(arg)
     } else if (!arg.startsWith('-')) {
       positional.push(arg)
     }
@@ -62,13 +82,26 @@ export function readCommandArgs(argv: readonly string[], defaultApp: boolean): C
   const board = positional[0]
   const optional = (key: string, option: string): Record<string, string> =>
     values[option] === undefined ? {} : { [key]: values[option] }
-  return {
-    ok: true,
-    request: {
-      command: 'shot',
-      board,
-      ...optional('frame', '--frame'),
-      ...optional('out', '--out')
-    }
+  switch (name) {
+    case 'shot':
+      return {
+        ok: true,
+        request: {
+          command: 'shot',
+          board,
+          ...optional('frame', '--frame'),
+          ...optional('out', '--out')
+        }
+      }
+    case 'outline':
+      return {
+        ok: true,
+        request: {
+          command: 'outline',
+          board,
+          ...optional('frame', '--frame'),
+          text: flags.has('--text')
+        }
+      }
   }
 }

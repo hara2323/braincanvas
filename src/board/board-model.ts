@@ -1,5 +1,8 @@
 // 盤面のモデル。JSON Canvas 1.0 のうち、使うものだけを段階的に足していく
 
+/** 色。プリセットの "1"〜"6"（赤・橙・黄・緑・水色・紫）か "#RRGGBB" */
+export type CanvasColor = string
+
 /** カード（JSON Canvas の text ノード）。中身は Markdown */
 export interface Card {
   id: string
@@ -9,11 +12,41 @@ export interface Card {
   y: number
   width: number
   height: number
+  color?: CanvasColor
 }
 
-export type BoardNode = Card
+/** 枠（JSON Canvas の group ノード）。中に入るものは位置で決まる */
+export interface Frame {
+  id: string
+  type: 'group'
+  label?: string
+  x: number
+  y: number
+  width: number
+  height: number
+  color?: CanvasColor
+}
+
+export type BoardNode = Card | Frame
+
+export type LineSide = 'top' | 'right' | 'bottom' | 'left'
+export type LineEnd = 'none' | 'arrow'
+
+/** 線（JSON Canvas の edge）。端の形の既定は、始まりが none、終わりが arrow */
+export interface Line {
+  id: string
+  fromNode: string
+  fromSide?: LineSide
+  fromEnd: LineEnd
+  toNode: string
+  toSide?: LineSide
+  toEnd: LineEnd
+  color?: CanvasColor
+  label?: string
+}
 
 /** 盤面。nodes の並びは重なりの順（後ろほど上に出る） */
 export interface Board {
   nodes: BoardNode[]
+  edges: Line[]
 }

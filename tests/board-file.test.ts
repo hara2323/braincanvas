@@ -19,4 +19,27 @@ describe('parseBoard', () => {
       height: 160
     })
   })
+
+  it('枠と線を読み、線の端の形は既定（始まり none、終わり arrow）で埋める', () => {
+    const board = parseBoard(fixture('.braincanvas/ideas.canvas'))
+    expect(board.nodes[0]).toEqual({
+      id: 'frame-ideas',
+      type: 'group',
+      label: '案',
+      x: 0,
+      y: 0,
+      width: 660,
+      height: 260
+    })
+    expect(board.edges).toEqual([
+      {
+        id: 'edge-cache-index',
+        fromNode: 'card-cache',
+        fromEnd: 'arrow',
+        toNode: 'card-index',
+        toEnd: 'arrow',
+        label: '比べる'
+      }
+    ])
+  })
 })

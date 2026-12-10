@@ -1,8 +1,10 @@
 import type { Node, NodeProps } from '@xyflow/react'
 import Markdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import SideHandles from './SideHandles'
+import { toTint } from './canvas-color'
 
-export type CardFlowNode = Node<{ text: string }, 'card'>
+export type CardFlowNode = Node<{ text: string; color?: string }, 'card'>
 
 // 標準の Markdown に加えて、GitHub 式（表・打ち消し線・チェックリスト・URL の自動リンク）を読む。
 // 生の HTML は文字のまま出す（react-markdown の既定。rehype-raw は使わない）
@@ -32,14 +34,25 @@ function isWebUrl(href: string | undefined): boolean {
   }
 }
 
-// キャンバスの上のカード。中身の Markdown を整えて出す
+// キャンバスの上のカード。中身の Markdown を整えて出す。色があれば縁をその色にし、面を薄く塗る
 function CardNode({ data }: NodeProps<CardFlowNode>): React.JSX.Element {
+  const colorStyle =
+    data.color === undefined
+      ? undefined
+      : { borderColor: data.color, backgroundColor: toTint(data.color, 10) }
   return (
-    <div className="card-markdown h-full w-full overflow-hidden rounded-lg border bg-background p-3 text-sm shadow-sm">
-      <Markdown remarkPlugins={remarkPlugins} components={components}>
-        {data.text}
-      </Markdown>
-    </div>
+    <>
+      <div
+        className="card-markdown h-full w-full overflow-hidden rounded-lg border bg-background p-3 text-sm shadow-sm"
+        style={colorStyle}
+      >
+        <Markdown remarkPlugins={remarkPlugins} components={components}>
+          {data.text}
+        </Markdown>
+      </div>
+      {/* 中身ははみ出しを切るので、線の口はカードの箱の外に置く */}
+      <SideHandles />
+    </>
   )
 }
 

@@ -48,7 +48,14 @@
     {
       "id": "edge-intro-table",
       "fromNode": "card-intro",
-      "toNode": "card-table"
+      "toNode": "card-table",
+      "color": "6"
+    },
+    {
+      "id": "edge-table-code",
+      "fromNode": "card-table",
+      "toNode": "card-code",
+      "toEnd": "none"
     }
   ]
 }

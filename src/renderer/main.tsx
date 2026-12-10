@@ -4,10 +4,11 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import App from './App'
 import ShotView from './board-shot/ShotView'
+import MeasureView from './card-measure/MeasureView'
 
-// 盤面を撮る起動（braincanvas shot）では、撮るための画面を出す
-const shot = new URLSearchParams(window.location.search).has('shot')
+// コマンドの起動では、窓を出さない画面を出す。盤面を撮る（braincanvas shot）ときは撮るための画面、
+// 盤面に操作を当てる（braincanvas edit）ときはカードの高さを測る画面
+const params = new URLSearchParams(window.location.search)
+const view = params.has('shot') ? <ShotView /> : params.has('measure') ? <MeasureView /> : <App />
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>{shot ? <ShotView /> : <App />}</StrictMode>
-)
+createRoot(document.getElementById('root')!).render(<StrictMode>{view}</StrictMode>)

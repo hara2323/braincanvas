@@ -37,6 +37,17 @@ describe('readCommandArgs', () => {
     })
   })
 
+  it('edit：盤面ファイルと、--dry-run を読む', () => {
+    expect(readCommandArgs(argv('edit', '/b/x.canvas'), true)).toEqual({
+      ok: true,
+      request: { command: 'edit', board: '/b/x.canvas', dryRun: false }
+    })
+    expect(readCommandArgs(argv('edit', '--dry-run', '/b/x.canvas'), true)).toEqual({
+      ok: true,
+      request: { command: 'edit', board: '/b/x.canvas', dryRun: true }
+    })
+  })
+
   it('ほかのコマンドのオプションは、そのコマンドでは受けない（Chromium の引数とみなして飛ばす）', () => {
     expect(readCommandArgs(argv('outline', '/b/x.canvas', '--out', '/tmp/s'), true)).toEqual({
       ok: false,

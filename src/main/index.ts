@@ -10,6 +10,7 @@ import { createBoardFile, toBoardFolder } from './board-creator'
 import { findBoards } from './board-search'
 import { BoardSync, type ShownBoard } from './board-sync'
 import { readCommandArgs, type CommandRequest } from './commands/command-args'
+import { runEdit } from './commands/edit-command'
 import { runOutline } from './commands/outline-command'
 import { runShot } from './commands/shot-command'
 import { launchFolderArg, readLaunchFolder } from './launch-folder'
@@ -77,22 +78,25 @@ function createWindow(): void {
   void loadRenderer(mainWindow)
 }
 
-/** 窓に画面を読み込む。shot を渡すと、盤面を撮るための画面にする */
-function loadRenderer(window: BrowserWindow, shot = false): Promise<void> {
+/** コマンドの起動で、窓を出さずに描く画面。shot は盤面を撮るための画面、measure はカードの高さを測る画面 */
+type CommandView = 'shot' | 'measure'
+
+/** 窓に画面を読み込む。view を渡すと、コマンドのための画面にする */
+function loadRenderer(window: BrowserWindow, view?: CommandView): Promise<void> {
   // HMR for renderer base on electron-vite cli.
   // Load the remote URL for development or the local html file for production.
   if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
-    return window.loadURL(process.env['ELECTRON_RENDERER_URL'] + (shot ? '?shot=1' : ''))
+    return window.loadURL(process.env['ELECTRON_RENDERER_URL'] + (view ? `?${view}=1` : ''))
   }
   return window.loadFile(
     join(__dirname, '../renderer/index.html'),
-    shot ? { query: { shot: '1' } } : {}
+    view ? { query: { [view]: '1' } } : {}
   )
 }
 
-/** 盤面を撮るための窓を、出さずに作って返し、画面を読み込み始める（画面の外で描く。窓の大きさは画面の大きさに縛られない）。
+/** コマンドのための窓を、出さずに作って返し、view の画面を読み込み始める（画面の外で描く。窓の大きさは画面の大きさに縛られない）。
  * 読み込めなかったときは、窓の did-fail-load で分かる */
-function openShotWindow(width: number, height: number): BrowserWindow {
+function openCommandWindow(view: CommandView, width: number, height: number): BrowserWindow {
   const window = new BrowserWindow({
     width,
     height,
@@ -104,10 +108,10 @@ function openShotWindow(width: number, height: number): BrowserWindow {
       offscreen: true
     }
   })
-  // 撮るだけなので、新しい窓もほかのページへ移ることも許さない
+  // 描くだけなので、新しい窓もほかのページへ移ることも許さない
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   window.webContents.on('will-navigate', (event) => event.preventDefault())
-  loadRenderer(window, true).catch(() => undefined)
+  loadRenderer(window, view).catch(() => undefined)
   return window
 }
 
@@ -115,10 +119,13 @@ function openShotWindow(width: number, height: number): BrowserWindow {
 function runCommand(request: CommandRequest): void {
   switch (request.command) {
     case 'shot':
-      void runShot(request, openShotWindow)
+      void runShot(request, (width, height) => openCommandWindow('shot', width, height))
       return
     case 'outline':
       void runOutline(request)
+      return
+    case 'edit':
+      void runEdit(request, (width, height) => openCommandWindow('measure', width, height))
       return
   }
 }

@@ -22,7 +22,15 @@ export interface OutlineRequest {
   text: boolean
 }
 
-export type CommandRequest = ShotRequest | OutlineRequest
+/** 操作をまとめて盤面に当てる頼み。`braincanvas edit <盤面ファイル> [--dry-run]`。操作は標準入力で受け取る */
+export interface EditRequest {
+  command: 'edit'
+  board: string
+  /** 書かずに、書くとどうなるかだけを出すか */
+  dryRun: boolean
+}
+
+export type CommandRequest = ShotRequest | OutlineRequest | EditRequest
 
 export type CommandArgs = { ok: true; request: CommandRequest } | { ok: false; error: string }
 
@@ -31,13 +39,15 @@ type CommandName = CommandRequest['command']
 /** コマンドごとの、値をとるオプション */
 const VALUE_OPTIONS: Record<CommandName, readonly string[]> = {
   shot: ['--frame', '--out'],
-  outline: ['--frame']
+  outline: ['--frame'],
+  edit: []
 }
 
 /** コマンドごとの、値をとらないオプション */
 const FLAG_OPTIONS: Record<CommandName, readonly string[]> = {
   shot: [],
-  outline: ['--text']
+  outline: ['--text'],
+  edit: ['--dry-run']
 }
 
 function isCommandName(value: string): value is CommandName {
@@ -103,5 +113,7 @@ export function readCommandArgs(argv: readonly string[], defaultApp: boolean): C
           text: flags.has('--text')
         }
       }
+    case 'edit':
+      return { ok: true, request: { command: 'edit', board, dryRun: flags.has('--dry-run') } }
   }
 }

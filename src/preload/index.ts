@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import type { BoardEdit, EditResult } from '../board/board-edit'
 import type { ChosenFolder, CreatedBoard, OpenedFolder } from '../board/board-entry'
+import type { MeasureRequest } from '../board/edit-plan'
 import type { ShotJob } from '../board/shot-plan'
 
 // 盤面ごとに、画面が最後に受け取った中身の番号（main が中身を渡すたびに付ける）。保存に添え、
@@ -65,6 +66,15 @@ const api = {
     done: (): Promise<void> => ipcRenderer.invoke('shot-done'),
     /** 撮れなかった */
     fail: (message: string): Promise<void> => ipcRenderer.invoke('shot-fail', message)
+  },
+  /** 盤面に操作を当てる起動（braincanvas edit）で、カードの高さを測る画面が使う。ふつうの起動では main が受けない */
+  measure: {
+    /** 高さを測るカード（文と幅） */
+    load: (): Promise<MeasureRequest[]> => ipcRenderer.invoke('measure-load'),
+    /** 測った中身の高さ（load の順） */
+    done: (heights: number[]): Promise<void> => ipcRenderer.invoke('measure-done', heights),
+    /** 測れなかった */
+    fail: (message: string): Promise<void> => ipcRenderer.invoke('measure-fail', message)
   }
 }
 

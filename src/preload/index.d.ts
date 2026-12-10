@@ -1,5 +1,6 @@
 import type { BoardEdit, EditResult } from '../board/board-edit'
 import type { ChosenFolder, CreatedBoard, OpenedFolder } from '../board/board-entry'
+import type { MeasureRequest } from '../board/edit-plan'
 import type { ShotJob } from '../board/shot-plan'
 
 declare global {
@@ -18,6 +19,11 @@ declare global {
         load(): Promise<ShotJob>
         capture(index: number): Promise<void>
         done(): Promise<void>
+        fail(message: string): Promise<void>
+      }
+      measure: {
+        load(): Promise<MeasureRequest[]>
+        done(heights: number[]): Promise<void>
         fail(message: string): Promise<void>
       }
     }

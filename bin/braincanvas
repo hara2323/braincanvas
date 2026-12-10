@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # braincanvas [フォルダ]
 # BrainCanvas をこのリポジトリのコードからビルドして起動し、フォルダを開く。
-# フォルダを省略すると、今いるリポジトリの一番上（リポジトリの外なら今いるフォルダ）を開く。
+# フォルダを省略すると、今いるフォルダを開く。
 # アプリが立ち上がったら、ターミナルはすぐ戻る
 set -euo pipefail
 
 usage() {
   echo "使い方: braincanvas [フォルダ]"
-  echo "  フォルダを省略すると、今いるリポジトリ（リポジトリの外なら今いるフォルダ）を開きます"
+  echo "  フォルダを省略すると、今いるフォルダを開きます"
 }
 
 case "${1:-}" in
@@ -28,7 +28,7 @@ repo=$(cd "$(dirname "$script")/.." && pwd)
 out="$repo/out/launcher"
 build_log="$repo/out/launcher-build.log"
 
-target=${1:-$(git rev-parse --show-toplevel 2> /dev/null || pwd)}
+target=${1:-$(pwd)}
 if [ ! -d "$target" ]; then
   echo "braincanvas: フォルダが見つかりません: $target" >&2
   exit 1

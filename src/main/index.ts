@@ -10,6 +10,8 @@ import { createBoardFile, toBoardFolder } from './board-creator'
 import { findBoards } from './board-search'
 import { BoardSync, type ShownBoard } from './board-sync'
 import { readCommandArgs, type CommandRequest } from './commands/command-args'
+import { commandHelp } from './commands/command-help'
+import { finishCommand } from './commands/command-output'
 import { runEdit } from './commands/edit-command'
 import { runOutline } from './commands/outline-command'
 import { runShot } from './commands/shot-command'
@@ -149,6 +151,10 @@ app.whenReady().then(() => {
     app.dock?.hide()
     if (!commandArgs.ok) {
       process.stderr.write(`braincanvas: ${commandArgs.error}\n`, () => app.exit(2))
+      return
+    }
+    if ('help' in commandArgs) {
+      finishCommand(0, null, commandHelp(commandArgs.help))
       return
     }
     runCommand(commandArgs.request)

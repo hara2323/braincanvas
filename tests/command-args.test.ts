@@ -48,6 +48,15 @@ describe('readCommandArgs', () => {
     })
   })
 
+  it('-h・--help がどこかにあれば、ほかの引数は見ずに、そのコマンドの書き方を出す頼みにする', () => {
+    expect(readCommandArgs(argv('edit', '--help'), true)).toEqual({ ok: true, help: 'edit' })
+    expect(readCommandArgs(argv('outline', '-h'), true)).toEqual({ ok: true, help: 'outline' })
+    expect(readCommandArgs(argv('shot', 'a.canvas', 'b.canvas', '--help'), true)).toEqual({
+      ok: true,
+      help: 'shot'
+    })
+  })
+
   it('ほかのコマンドのオプションは、そのコマンドでは受けない（Chromium の引数とみなして飛ばす）', () => {
     expect(readCommandArgs(argv('outline', '/b/x.canvas', '--out', '/tmp/s'), true)).toEqual({
       ok: false,

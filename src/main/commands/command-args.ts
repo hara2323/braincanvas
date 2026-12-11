@@ -32,19 +32,23 @@ export interface EditRequest {
 
 export type CommandRequest = ShotRequest | OutlineRequest | EditRequest
 
-export type CommandArgs = { ok: true; request: CommandRequest } | { ok: false; error: string }
+export type CommandName = CommandRequest['command']
 
-type CommandName = CommandRequest['command']
+/** コマンドの頼み、書き方を出す頼み（help にそのコマンドの名前）、または引数の誤り */
+export type CommandArgs =
+  | { ok: true; request: CommandRequest }
+  | { ok: true; help: CommandName }
+  | { ok: false; error: string }
 
 /** コマンドごとの、値をとるオプション */
-const VALUE_OPTIONS: Record<CommandName, readonly string[]> = {
+export const VALUE_OPTIONS: Record<CommandName, readonly string[]> = {
   shot: ['--frame', '--out'],
   outline: ['--frame'],
   edit: []
 }
 
 /** コマンドごとの、値をとらないオプション */
-const FLAG_OPTIONS: Record<CommandName, readonly string[]> = {
+export const FLAG_OPTIONS: Record<CommandName, readonly string[]> = {
   shot: [],
   outline: ['--text'],
   edit: ['--dry-run']
@@ -59,6 +63,7 @@ function isCommandName(value: string): value is CommandName {
  * argv は process.argv、defaultApp は process.defaultApp（`electron <入口>` で起動したときは true で、
  * 入口が 2 番目に入る）。最初の `-` で始まらない引数がコマンドの名前なら、コマンドの起動とする
  * （フォルダを開く起動では、コマンドがフォルダを絶対パスにして渡すので、コマンドの名前にはならない）。
+ * コマンドの名前の後のどこかに -h か --help があれば、ほかの引数は見ずに、そのコマンドの書き方を出す頼みにする。
  * コマンドのオプションのほかの `-` で始まる引数は、Chromium のものとみなして飛ばす
  */
 export function readCommandArgs(argv: readonly string[], defaultApp: boolean): CommandArgs | null {
@@ -66,10 +71,11 @@ export function readCommandArgs(argv: readonly string[], defaultApp: boolean): C
   const start = args.findIndex((arg) => !arg.startsWith('-'))
   const name = args[start]
   if (start < 0 || !isCommandName(name)) return null
+  const rest = args.slice(start + 1)
+  if (rest.some((arg) => arg === '-h' || arg === '--help')) return { ok: true, help: name }
   const positional: string[] = []
   const values: Record<string, string> = {}
   const flags = new Set<string>()
-  const rest = args.slice(start + 1)
   for (let i = 0; i < rest.length; i++) {
     const arg = rest[i]
     if (VALUE_OPTIONS[name].includes(arg)) {

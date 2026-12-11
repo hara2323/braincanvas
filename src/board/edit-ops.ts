@@ -7,7 +7,7 @@ import { isCanvasColor, type CanvasColor } from './board-model'
 /** 相手との位置。after・before は並びの後か前、above・below・leftOf・rightOf は相手の上・下・左・右 */
 export type Side = 'after' | 'before' | 'above' | 'below' | 'leftOf' | 'rightOf'
 
-const SIDES: readonly Side[] = ['after', 'before', 'above', 'below', 'leftOf', 'rightOf']
+export const SIDES: readonly Side[] = ['after', 'before', 'above', 'below', 'leftOf', 'rightOf']
 
 /** 入れる場所。並びの先頭か末尾、または今ある中身（ref）との位置 */
 export type Position = { at: 'start' | 'end' } | { side: Side; ref: string }
@@ -53,8 +53,8 @@ export type ReadOpsResult = { ok: true; ops: EditOp[] } | { ok: false; error: st
 
 type JsonObject = Record<string, unknown>
 
-/** 操作ごとの、書いてよい項目 */
-const FIELDS: Record<EditOp['op'], readonly string[]> = {
+/** 操作ごとの、書いてよい項目（at と SIDES は位置） */
+export const OP_FIELDS: Record<EditOp['op'], readonly string[]> = {
   frame: ['label', 'in', 'at', ...SIDES, 'color', 'key'],
   put: ['in', 'items', 'at', ...SIDES],
   delete: ['id', 'was', 'contents'],
@@ -64,7 +64,7 @@ const FIELDS: Record<EditOp['op'], readonly string[]> = {
   line: ['from', 'to', 'label', 'color', 'arrow', 'key']
 }
 
-const ARROWS: readonly string[] = ['to', 'from', 'both', 'none'] satisfies LineArrow[]
+export const ARROWS: readonly string[] = ['to', 'from', 'both', 'none'] satisfies LineArrow[]
 
 /** 操作の並びを読む */
 export function readEditOps(source: string): ReadOpsResult {
@@ -114,11 +114,13 @@ function readJsonValues(
 function readOp(value: unknown): EditOp | string {
   if (!isObject(value)) return 'オブジェクトではありません'
   const name = value.op
-  if (typeof name !== 'string' || !Object.hasOwn(FIELDS, name)) {
-    return `op は ${Object.keys(FIELDS).join('・')} のどれかにしてください`
+  if (typeof name !== 'string' || !Object.hasOwn(OP_FIELDS, name)) {
+    return `op は ${Object.keys(OP_FIELDS).join('・')} のどれかにしてください`
   }
   const opName = name as EditOp['op']
-  const unknown = Object.keys(value).filter((key) => key !== 'op' && !FIELDS[opName].includes(key))
+  const unknown = Object.keys(value).filter(
+    (key) => key !== 'op' && !OP_FIELDS[opName].includes(key)
+  )
   if (unknown.length > 0) return `${opName} には書けない項目があります：${unknown.join('、')}`
   const read = new FieldReader(value)
   const op = buildOp(opName, read)

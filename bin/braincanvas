@@ -21,6 +21,7 @@ usage() {
   echo "  （--out を省略すると OS の一時フォルダに書きます）"
   echo "  outline は枠の入れ子と中身・線をテキストにして出します。--text でカードの文を全部出します"
   echo "  edit は標準入力の操作（JSON Lines など）をまとめて盤面に当て、結果を出します。--dry-run で書かずに結果だけを出します"
+  echo "  コマンドごとの書き方（edit の操作と位置の書き方など）は braincanvas <shot・outline・edit> --help で出します"
 }
 
 # ~/.local/bin などのリンクから呼ばれるので、リンクをたどってこのリポジトリを探す
@@ -82,15 +83,14 @@ electron=$(cd "$repo" && node -p "require('electron')")
 
 # 窓を出さずに盤面を扱うコマンド。毎回ビルドすると遅いので、ビルドがないか古いときだけビルドし直す
 # （ほかの途中のコマンドの起動があれば、ビルドし直さない。同時にビルドし直すときは 1 つだけがビルドする）。
-# 引数はそのままアプリに渡す（相対パスは、ここで今いるフォルダからとして読む）
+# 引数はそのままアプリに渡す（相対パスは、ここで今いるフォルダからとして読む）。
+# -h・--help もアプリに渡し、アプリが今のコードからそのコマンドの書き方を出す
 case "${1:-}" in
   shot | outline | edit)
-    case "${2:-}" in
-      "" | -h | --help)
-        usage
-        [ -n "${2:-}" ] && exit 0 || exit 2
-        ;;
-    esac
+    if [ -z "${2:-}" ]; then
+      usage
+      exit 2
+    fi
     if stale "$cli_out"; then
       if running "$cli_out"; then
         echo "braincanvas: ほかに途中のコマンドの起動があるため、前のビルドのまま動かします" >&2

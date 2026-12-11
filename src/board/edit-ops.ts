@@ -75,13 +75,13 @@ export function readEditOps(source: string): ReadOpsResult {
   return { ok: true, ops }
 }
 
-/** 中身全体を JSON として読み、配列ならその中身を、オブジェクトならそれ 1 つを操作とする。
- * 全体が JSON でなければ、1 行に 1 つの JSON として読む（空の行は飛ばす） */
 // JSON が読めないときに添える、よくある間違いの直し方。
 // 文の中の改行がそのまま入ると、1 行の JSON が途中で切れる（シェルの echo が \n を改行に変えたときなど）
 const JSON_HINT =
   "（文の中の改行は \\n と書きます。echo は \\n を改行に変えることがあるので、<<'EOF' で渡してください）"
 
+/** 中身全体を JSON として読み、配列ならその中身を、オブジェクトならそれ 1 つを操作とする。
+ * 全体が JSON でなければ、1 行に 1 つの JSON として読む（空の行は飛ばす） */
 function readJsonValues(
   source: string
 ): { ok: true; items: unknown[] } | { ok: false; error: string } {

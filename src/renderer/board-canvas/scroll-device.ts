@@ -16,3 +16,12 @@ export function isMouseWheel({ deltaX, deltaY, wheelDeltaX, wheelDeltaY }: Wheel
   if (wheelDeltaX === undefined || wheelDeltaY === undefined) return false
   return !(wheelDeltaX === -3 * deltaX && wheelDeltaY === -3 * deltaY)
 }
+
+/** スクロールで拡大・縮小するか（マウスのホイールとみなすか）。userAgent は navigator.userAgent。
+ * Linux（WSLg を含む）では見分けられないので、いつも拡大・縮小しない（画面を動かす）。
+ * WSLg で測ると、トラックパッドの 2 本指もマウスのホイールも量が 120 の倍数、wheelDelta が量の -1 倍で届き、
+ * 値の形が同じだった */
+export function zoomsOnWheel(values: WheelValues, userAgent: string): boolean {
+  if (userAgent.includes('Linux')) return false
+  return isMouseWheel(values)
+}

@@ -1,5 +1,6 @@
 // 枠の中の並べ方（`braincanvas edit` が使う）。入れる・抜く・大きさが変わる、のたびに位置を決め直す。
-// - 枠の中の並びの向き（縦 1 列・横 1 行・自由な置き方）は、始めの位置から決めて守る。空の枠と新しい枠は縦 1 列
+// - 枠の中の並びの向き（縦 1 列・横 1 行・自由な置き方）は、始めの位置から決めて守る。空の枠と新しい枠は縦 1 列。
+//   盤面の一番上は、位置が並びに見えても、いつも自由な置き方として扱う（人が並べた枠を、並びとみなしてずらさないため）
 // - 触った所より後ろのものだけを、増えた・減った分だけずらす。前のもの・並びの間隔は変えない
 // - 枠の大きさは、中身に合わせて伸び縮みさせる（中身の外の余白は始めのまま）。伸び縮みは外側の枠へ順に伝える
 // - 自由な置き方の枠と盤面の一番上では、今あるものを動かさない。足すものは、今あるものの下か、全部の上か、
@@ -56,7 +57,8 @@ export class FlowLayout {
   // 自由な置き方の入れ物で、相手の上（y）か左（x）に置いたノード。伸びたら、その向きの手前へ伸ばす
   private readonly anchors = new Map<string, Axis>()
 
-  /** 位置の書いてあるノードで入れ子を組み立てる（位置のないノードは扱わない）。ノードは写しを持つ */
+  /** 位置の書いてあるノードで入れ子を組み立てる（位置のないノードは扱わない）。ノードは写しを持つ。
+   * 盤面の一番上は、いつも自由な置き方にする */
   constructor(board: Board) {
     const tree = buildTree(board)
     const visit = (items: readonly TreeNode[], flow: Flow, container: ContainerId): void => {
@@ -71,7 +73,7 @@ export class FlowLayout {
         if (isTreeFrame(item)) visit(item.children, item.flow, item.node.id)
       }
     }
-    visit(tree.items, tree.flow, undefined)
+    visit(tree.items, 'free', undefined)
   }
 
   /** id のノード（今の位置と大きさ）。扱っていなければ undefined */

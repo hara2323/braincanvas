@@ -66,7 +66,7 @@ describe('formatOutline', () => {
   it('枠の入れ子と中身、線を、並びの順に出す', () => {
     expect(outline(sample)).toBe(
       [
-        'カード 4・枠 2・線 3。一番上は横 1 行',
+        'カード 4・枠 2・線 3',
         '枠「入力」 f-in  横 1 行・色 緑',
         '  枠「高い」 f-high  縦 1 列',
         '    c-a  ## A  （ほか 2 行）',
@@ -88,15 +88,9 @@ describe('formatOutline', () => {
       { text: true }
     )
     expect(text).toBe(
-      [
-        'カード 1・枠 1・線 0。一番上は縦 1 列',
-        '枠「枠」 f  縦 1 列',
-        '  c',
-        '    ## A',
-        '',
-        '    文',
-        ''
-      ].join('\n')
+      ['カード 1・枠 1・線 0', '枠「枠」 f  縦 1 列', '  c', '    ## A', '', '    文', ''].join(
+        '\n'
+      )
     )
   })
 
@@ -141,7 +135,7 @@ describe('formatOutline', () => {
     ]
     expect(outline({ nodes, edges: [] }, { ignored: 2 })).toBe(
       [
-        'カード 4・枠 1・線 0。一番上は自由な置き方',
+        'カード 4・枠 1・線 0',
         '枠「枠」 f  自由な置き方',
         '  a  ## a',
         '  b  ## b',
@@ -167,7 +161,7 @@ describe('formatOutline', () => {
 
   it('名前のない枠と空の枠も出す', () => {
     expect(outline({ nodes: [frame('f', 0, 0, 100, 100)], edges: [] })).toBe(
-      ['カード 0・枠 1・線 0。一番上は縦 1 列', '枠（名前なし） f  空', ''].join('\n')
+      ['カード 0・枠 1・線 0', '枠（名前なし） f  空', ''].join('\n')
     )
   })
 

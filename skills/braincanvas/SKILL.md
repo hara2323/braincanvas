@@ -79,12 +79,12 @@ This makes a frame "Open questions" inside the frame "Design", puts a new card a
 - **Position** (one of these; the default is `"at": "end"`):
   - `"at": "start"` or `"at": "end"`: first or last. In a free-form frame and at the top level, that means above or below everything.
   - `"above"`, `"below"`, `"leftOf"` or `"rightOf": <ref>`: next to `<ref>`. Use these whenever the user says where something goes (上の方に, X の右に, Y の下に).
-  - `"after"` or `"before": <ref>`: right after or before `<ref>` in a column or row. Refused in a free-form frame and at a free-form top level, where "after" could mean right or below.
+  - `"after"` or `"before": <ref>`: right after or before `<ref>` in a column or row. Refused in a free-form frame and at the top level, where "after" could mean right or below.
   - `<ref>` must be directly inside `in`. If you leave out `in`, the frame (or top level) that holds `<ref>` is used.
 - **Referring to things** (`id`, `in`, the position's `<ref>`, `from`, `to` and strings in `items`): an id from the outline, a `key` given earlier in the same batch, or the name of a frame when no other frame has that name. Refer to cards by id or key. A `key` is a temporary name that lives only inside the batch; the output tells you the id it got.
 - **`was`**: the card's first line as the outline shows it. If it does not match, the card changed after you read it (the user may be editing it), and nothing is written. Read the outline again.
 
-You never give coordinates. The command keeps each frame's arrangement (the outline shows it, and its first line shows the top level's: 一番上は ...):
+You never give coordinates. The command keeps each frame's arrangement (the outline shows it). The top level of the board is always free-form, even when its frames happen to sit in a row or a column:
 
 - In a column, things stack top to bottom in the order you give; in a row, left to right. Empty frames and new frames are columns. In a column, `above` and `below` mean `before` and `after`; in a row, `leftOf` and `rightOf` do.
 - `leftOf` or `rightOf` in a column (`above` or `below` in a row) turns it into a row (a column) when `<ref>` is the only thing in it, and into a free-form frame otherwise. Tell the user when a frame changes like this.

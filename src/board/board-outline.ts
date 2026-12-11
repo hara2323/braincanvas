@@ -74,7 +74,8 @@ export function formatOutline(board: Board, options: OutlineOptions = {}): Outli
     const inner = subtreeIds(roots)
     header = `${frameName(found.frame)}とその中：${counts(board.nodes.filter((node) => inner.has(node.id)))}`
   } else {
-    header = `${counts(board.nodes)}・線 ${board.edges.length}。一番上は${FLOW_NAMES[tree.flow]}`
+    // 盤面の一番上の並びの向きは出さない（edit はいつも自由な置き方として扱うため）
+    header = `${counts(board.nodes)}・線 ${board.edges.length}`
   }
 
   const shown = subtreeIds(roots)

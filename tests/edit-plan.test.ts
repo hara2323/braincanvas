@@ -83,7 +83,7 @@ describe('planEdits', () => {
     )
     expect(outline(board)).toBe(
       [
-        'カード 5・枠 4・線 0。一番上は自由な置き方',
+        'カード 5・枠 4・線 0',
         '枠「点を置く」 put  縦 1 列',
         '  枠「高い」 new1  縦 1 列',
         '    click  ## 人のクリック',
@@ -395,7 +395,29 @@ describe('planEdits：相手を決めて置く', () => {
       '{"op": "frame", "label": "右", "rightOf": "X"}'
     ).board
     expect(box(top, 'new1')).toEqual([380, 0, 340, 120])
-    expect(outline(top).split('\n')[0]).toBe('カード 0・枠 2・線 0。一番上は横 1 行')
+    expect(box(top, 'X')).toEqual([0, 0, 340, 200])
+  })
+
+  it('盤面の一番上は、位置が並びに見えても自由な置き方として扱い、今あるものを動かさない', () => {
+    // 枠 2 つが横に並ぶ（位置だけ見ると横 1 行）。全部の上に枠を作っても、全部の下にカードを足しても、2 つは動かない
+    const row = [frame('d', 0, 0, 340, 200, 'Design'), frame('o', 400, 0, 340, 200, 'Other')]
+    const first = run(row, '{"op": "frame", "label": "Summary", "at": "start"}').board
+    expect(box(first, 'new1')).toEqual([0, -160, 340, 120])
+    expect(box(first, 'd')).toEqual([0, 0, 340, 200])
+    expect(box(first, 'o')).toEqual([400, 0, 340, 200])
+    const last = run(row, '{"op": "put", "items": [{"text": "## n"}]}').board
+    expect(box(last, 'new1')).toEqual([0, 240, 260, 60])
+    expect(box(last, 'o')).toEqual([400, 0, 340, 200])
+
+    // 枠 2 つが縦に並ぶ（位置だけ見ると縦 1 列）。全部の上に枠を作っても、2 つは動かない。after・before は止める
+    const column = [frame('d', 0, 0, 340, 200, 'Design'), frame('o', 0, 300, 340, 200, 'Other')]
+    const top = run(column, '{"op": "frame", "label": "Summary", "at": "start"}').board
+    expect(box(top, 'new1')).toEqual([0, -160, 340, 120])
+    expect(box(top, 'd')).toEqual([0, 0, 340, 200])
+    expect(box(top, 'o')).toEqual([0, 300, 340, 200])
+    expect(failure(column, '{"op": "put", "items": [{"text": "## n"}], "after": "Design"}')).toBe(
+      '1 番目の操作（put）：盤面の一番上は自由な置き方なので、after・before は使えません。above・below・leftOf・rightOf か at を使ってください'
+    )
   })
 
   it('自由な置き方の所での after・before と、入れるもの自身を相手にするのは止める', () => {

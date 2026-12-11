@@ -29,6 +29,13 @@ export function parseBoard(source: string): Board {
   return { nodes, edges }
 }
 
+/** 盤面ファイルのノードのうち、parseBoard が読まない種類（file・link など）の数。JSON として読めなければ例外を投げる */
+export function countUnreadNodes(source: string): number {
+  const json: unknown = JSON.parse(source)
+  const rawNodes = isObject(json) && Array.isArray(json.nodes) ? json.nodes : []
+  return rawNodes.filter((node) => toNode(node).length === 0).length
+}
+
 /** 今扱うのはカード（text）と枠（group）だけ。それ以外の種類はまだ読まない。
  * 位置か大きさが書いていなければ、仮の値を入れて missing に印を付ける（アプリが決めて書き戻す）。
  * `"frame"`（入れる枠の id）は文字なら空でも読む（アプリが置いて消す。合わない id も消すため） */

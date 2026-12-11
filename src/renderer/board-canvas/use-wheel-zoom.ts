@@ -1,6 +1,6 @@
 import { useEffect, type RefObject } from 'react'
 import { useReactFlow } from '@xyflow/react'
-import { isMouseWheel } from './scroll-device'
+import { zoomsOnWheel } from './scroll-device'
 
 // 拡大の範囲（React Flow の既定と同じ）と、マウスのホイールでの拡大の速さ（React Flow のスクロールでの拡大と同じ）
 export const MIN_ZOOM = 0.5
@@ -9,6 +9,7 @@ const WHEEL_ZOOM_SPEED = 0.002
 
 /** マウスのホイールは、ポインタの所を中心に拡大・縮小する。トラックパッドの 2 本指は React Flow が画面を動かす
  * （panOnScroll）。ピンチと ⌘＋スクロールは React Flow が拡大・縮小する。
+ * Linux では見分けられないので、スクロールはいつも React Flow に渡す（画面が動き、Ctrl＋スクロールとピンチで拡大・縮小）。
  * React Flow より先に受けるため、キャンバスの外枠（flowRef）で捕まえ、マウスのホイールなら React Flow に渡さない */
 export function useWheelZoom(flowRef: RefObject<HTMLDivElement | null>): void {
   const { getViewport, setViewport } = useReactFlow()
@@ -18,9 +19,8 @@ export function useWheelZoom(flowRef: RefObject<HTMLDivElement | null>): void {
     const onWheel = (event: WheelEvent): void => {
       if (event.ctrlKey || event.metaKey) return
       if (event.target instanceof Element && event.target.closest('.nowheel') !== null) return
-      if (!isMouseWheel(event as WheelEvent & { wheelDeltaX?: number; wheelDeltaY?: number })) {
-        return
-      }
+      const values = event as WheelEvent & { wheelDeltaX?: number; wheelDeltaY?: number }
+      if (!zoomsOnWheel(values, navigator.userAgent)) return
       event.preventDefault()
       event.stopPropagation()
       const { x, y, zoom } = getViewport()

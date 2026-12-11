@@ -1,14 +1,106 @@
 #!/usr/bin/env bash
 # braincanvas [フォルダ]
+# braincanvas shot <盤面ファイル> [--frame <枠の名前か id>] [--out <フォルダ>]
+# braincanvas outline <盤面ファイル> [--frame <枠の名前か id>] [--text]
+# braincanvas edit <盤面ファイル> [--dry-run] < 操作
 # BrainCanvas をこのリポジトリのコードからビルドして起動し、フォルダを開く。
 # フォルダを省略すると、今いるフォルダを開く。
-# アプリが立ち上がったら、ターミナルはすぐ戻る
+# アプリが立ち上がったら、ターミナルはすぐ戻る。
+# shot は、窓を出さずに盤面を PNG にして、そのパスを出す（Claude が盤面を見るため）
+# outline は、枠の入れ子と中身・線をテキストにして出す（Claude が座標を計算せずに盤面を読むため）
+# edit は、標準入力の操作をまとめて盤面に当てる。座標はアプリが決める（Claude が座標を計算せずに盤面を書くため）
 set -euo pipefail
 
 usage() {
   echo "使い方: braincanvas [フォルダ]"
+  echo "        braincanvas shot <盤面ファイル> [--frame <枠の名前か id>] [--out <フォルダ>]"
+  echo "        braincanvas outline <盤面ファイル> [--frame <枠の名前か id>] [--text]"
+  echo "        braincanvas edit <盤面ファイル> [--dry-run] < 操作"
   echo "  フォルダを省略すると、今いるフォルダを開きます"
+  echo "  shot は盤面を PNG にして、そのパスを出します。1 枚に収まらない盤面は、枠ごとに分けて撮ります"
+  echo "  （--out を省略すると OS の一時フォルダに書きます）"
+  echo "  outline は枠の入れ子と中身・線をテキストにして出します。--text でカードの文を全部出します"
+  echo "  edit は標準入力の操作（JSON Lines など）をまとめて盤面に当て、結果を出します。--dry-run で書かずに結果だけを出します"
+  echo "  コマンドごとの書き方（edit の操作と位置の書き方など）は braincanvas <shot・outline・edit> --help で出します"
 }
+
+# ~/.local/bin などのリンクから呼ばれるので、リンクをたどってこのリポジトリを探す
+script=$(readlink -f "${BASH_SOURCE[0]}")
+repo=$(cd "$(dirname "$script")/.." && pwd)
+# 開発用（npm run dev・npm run build）の out/main などとは分けて置く。同時に使っても上書きしない
+out="$repo/out/launcher"
+# コマンド（shot など）のビルドは、さらに分けて置く。アプリを開いたままでもビルドし直せるように
+cli_out="$repo/out/cli"
+
+# dir のビルドで動いているアプリか、途中のコマンドの起動があるか。Electron の起動の引数で探す
+# （[Ee] と書くのは、同時に動いているほかの pgrep の引数そのものに当たらないようにするため）
+running() {
+  pgrep -f "[Ee]lectron $1" > /dev/null
+}
+
+# dir にビルドする。失敗したらログを出して終える
+build() {
+  local dir=$1
+  local log="$dir-build.log"
+  mkdir -p "$repo/out"
+  if ! (cd "$repo" && node_modules/.bin/electron-vite build --outDir "$dir") > "$log" 2>&1; then
+    cat "$log" >&2
+    echo "braincanvas: ビルドに失敗しました" >&2
+    exit 1
+  fi
+  # 入口とアプリの名前。開発用の起動と同じ名前にして、OS ごとのアプリ用の場所を揃える
+  printf '{ "name": "braincanvas", "main": "main/index.js" }\n' > "$dir/package.json"
+}
+
+# dir にビルドする。ほかの起動が同じ所へビルドしている途中なら、ビルドせずに終わるのを待つ。
+# ビルドしている間は dir.lock というフォルダを置く（途中で止めると残るので、そのときは消す）
+build_once() {
+  local dir=$1
+  local lock="$dir.lock"
+  if mkdir "$lock" 2> /dev/null; then
+    trap 'rmdir "$lock" 2> /dev/null' EXIT
+    build "$dir"
+    rmdir "$lock"
+    trap - EXIT
+    return
+  fi
+  for _ in $(seq 1 240); do
+    [ -d "$lock" ] || return 0
+    sleep 0.5
+  done
+  echo "braincanvas: ほかの起動のビルドが 2 分たっても終わりません（止まっていれば $lock を消してください）" >&2
+  exit 1
+}
+
+# dir のビルドより、ソースが新しいか（ビルドがなければ新しいとみなす）
+stale() {
+  local entry="$1/main/index.js"
+  [ ! -f "$entry" ] ||
+    [ -n "$(find "$repo/src" "$repo/package.json" "$repo/electron.vite.config.ts" -newer "$entry" -print -quit)" ]
+}
+
+electron=$(cd "$repo" && node -p "require('electron')")
+
+# 窓を出さずに盤面を扱うコマンド。毎回ビルドすると遅いので、ビルドがないか古いときだけビルドし直す
+# （ほかの途中のコマンドの起動があれば、ビルドし直さない。同時にビルドし直すときは 1 つだけがビルドする）。
+# 引数はそのままアプリに渡す（相対パスは、ここで今いるフォルダからとして読む）。
+# -h・--help もアプリに渡し、アプリが今のコードからそのコマンドの書き方を出す
+case "${1:-}" in
+  shot | outline | edit)
+    if [ -z "${2:-}" ]; then
+      usage
+      exit 2
+    fi
+    if stale "$cli_out"; then
+      if running "$cli_out"; then
+        echo "braincanvas: ほかに途中のコマンドの起動があるため、前のビルドのまま動かします" >&2
+      else
+        build_once "$cli_out"
+      fi
+    fi
+    exec "$electron" "$cli_out" "$@"
+    ;;
+esac
 
 case "${1:-}" in
   -h | --help)
@@ -21,13 +113,6 @@ if [ $# -gt 1 ]; then
   exit 2
 fi
 
-# ~/.local/bin などのリンクから呼ばれるので、リンクをたどってこのリポジトリを探す
-script=$(readlink -f "${BASH_SOURCE[0]}")
-repo=$(cd "$(dirname "$script")/.." && pwd)
-# 開発用（npm run dev・npm run build）の out/main などとは分けて置く。同時に使っても上書きしない
-out="$repo/out/launcher"
-build_log="$repo/out/launcher-build.log"
-
 target=${1:-$(pwd)}
 if [ ! -d "$target" ]; then
   echo "braincanvas: フォルダが見つかりません: $target" >&2
@@ -37,20 +122,12 @@ target=$(cd "$target" && pwd)
 
 # コマンドで起動したアプリが動いている間は、ビルドし直さない。
 # ビルドし直すと、動いているアプリが後から読む部品（Mermaid の図の種類ごとのファイルなど）が消えるため
-if pgrep -f "$out" > /dev/null; then
+if running "$out"; then
   echo "braincanvas: 起動中の BrainCanvas があるため、前のビルドのまま開きます"
 else
-  mkdir -p "$repo/out"
-  if ! (cd "$repo" && node_modules/.bin/electron-vite build --outDir "$out") > "$build_log" 2>&1; then
-    cat "$build_log" >&2
-    echo "braincanvas: ビルドに失敗しました" >&2
-    exit 1
-  fi
-  # 入口とアプリの名前。開発用の起動と同じ名前にして、OS ごとのアプリ用の場所を揃える
-  printf '{ "name": "braincanvas", "main": "main/index.js" }\n' > "$out/package.json"
+  build "$out"
 fi
 
 # ターミナルから切り離して起動する
-electron=$(cd "$repo" && node -p "require('electron')")
 nohup "$electron" "$out" "$target" > /dev/null 2>&1 &
 echo "braincanvas: $target を開きます"

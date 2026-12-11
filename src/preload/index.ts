@@ -1,6 +1,8 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import type { BoardEdit, EditResult } from '../board/board-edit'
 import type { ChosenFolder, CreatedBoard, OpenedFolder } from '../board/board-entry'
+import type { MeasureRequest } from '../board/edit-plan'
+import type { ShotJob } from '../board/shot-plan'
 
 // 盤面ごとに、画面が最後に受け取った中身の番号（main が中身を渡すたびに付ける）。保存に添え、
 // main はこれより後に別の中身を渡していたら（行き違って、画面が保存した編集を落としている）、保存の結果も送る。
@@ -53,7 +55,27 @@ const api = {
     ipcRenderer.invoke('choose-board-folder', current),
   /** 開いたフォルダの中の folder（相対パス）に name の空の盤面を作り、読み直した一覧を返す */
   createBoard: (folder: string, name: string): Promise<CreatedBoard> =>
-    ipcRenderer.invoke('create-board', folder, name)
+    ipcRenderer.invoke('create-board', folder, name),
+  /** 盤面を撮る起動（braincanvas shot）で、撮るための画面が使う。ふつうの起動では main が受けない */
+  shot: {
+    /** 盤面ファイルの中身と、撮る範囲（この順に撮る） */
+    load: (): Promise<ShotJob> => ipcRenderer.invoke('shot-load'),
+    /** index 番目の範囲を画面の左上に描いたので、撮ってもらう */
+    capture: (index: number): Promise<void> => ipcRenderer.invoke('shot-capture', index),
+    /** 撮り終えた */
+    done: (): Promise<void> => ipcRenderer.invoke('shot-done'),
+    /** 撮れなかった */
+    fail: (message: string): Promise<void> => ipcRenderer.invoke('shot-fail', message)
+  },
+  /** 盤面に操作を当てる起動（braincanvas edit）で、カードの高さを測る画面が使う。ふつうの起動では main が受けない */
+  measure: {
+    /** 高さを測るカード（文と幅） */
+    load: (): Promise<MeasureRequest[]> => ipcRenderer.invoke('measure-load'),
+    /** 測った中身の高さ（load の順） */
+    done: (heights: number[]): Promise<void> => ipcRenderer.invoke('measure-done', heights),
+    /** 測れなかった */
+    fail: (message: string): Promise<void> => ipcRenderer.invoke('measure-fail', message)
+  }
 }
 
 contextBridge.exposeInMainWorld('braincanvas', api)

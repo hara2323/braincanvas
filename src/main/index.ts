@@ -1,5 +1,6 @@
 import { app, shell, BrowserWindow, dialog, ipcMain } from 'electron'
 import { rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
@@ -8,7 +9,21 @@ import { toBoardEdits, type EditResult } from '../board/board-edit'
 import { createBoardFile, toBoardFolder } from './board-creator'
 import { findBoards } from './board-search'
 import { BoardSync, type ShownBoard } from './board-sync'
+import { readCommandArgs, type CommandRequest } from './commands/command-args'
+import { commandHelp } from './commands/command-help'
+import { finishCommand } from './commands/command-output'
+import { runEdit } from './commands/edit-command'
+import { runOutline } from './commands/outline-command'
+import { runShot } from './commands/shot-command'
 import { launchFolderArg, readLaunchFolder } from './launch-folder'
+
+// コマンドの起動（braincanvas shot など）か。コマンドの起動では窓を出さずに盤面を扱って終える
+const commandArgs = readCommandArgs(process.argv, Boolean(process.defaultApp))
+if (commandArgs !== null) {
+  // 開いているアプリの保存先（OS ごとのアプリ用の場所）に触れないよう、一時フォルダの中のコマンド用の場所を使う。
+  // Chromium は終えるときにもここへ書くので、起動ごとに分けると片付けられずに増える。コマンドの起動で 1 つを使い回す
+  app.setPath('userData', join(tmpdir(), 'braincanvas-cli'))
+}
 
 // 今開いているフォルダで見つけた盤面。画面から読めるのはここにある盤面だけ
 let knownBoardPaths = new Set<string>()
@@ -62,12 +77,58 @@ function createWindow(): void {
     if (event.url !== mainWindow.webContents.getURL()) event.preventDefault()
   })
 
+  void loadRenderer(mainWindow)
+}
+
+/** コマンドの起動で、窓を出さずに描く画面。shot は盤面を撮るための画面、measure はカードの高さを測る画面 */
+type CommandView = 'shot' | 'measure'
+
+/** 窓に画面を読み込む。view を渡すと、コマンドのための画面にする */
+function loadRenderer(window: BrowserWindow, view?: CommandView): Promise<void> {
   // HMR for renderer base on electron-vite cli.
   // Load the remote URL for development or the local html file for production.
   if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
-    mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL'])
-  } else {
-    mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
+    return window.loadURL(process.env['ELECTRON_RENDERER_URL'] + (view ? `?${view}=1` : ''))
+  }
+  return window.loadFile(
+    join(__dirname, '../renderer/index.html'),
+    view ? { query: { [view]: '1' } } : {}
+  )
+}
+
+/** コマンドのための窓を、出さずに作って返し、view の画面を読み込み始める（画面の外で描く。窓の大きさは画面の大きさに縛られない）。
+ * 読み込めなかったときは、窓の did-fail-load で分かる */
+function openCommandWindow(view: CommandView, width: number, height: number): BrowserWindow {
+  const window = new BrowserWindow({
+    width,
+    height,
+    show: false,
+    useContentSize: true,
+    webPreferences: {
+      preload: join(__dirname, '../preload/index.js'),
+      sandbox: true,
+      offscreen: true
+    }
+  })
+  // 描くだけなので、新しい窓もほかのページへ移ることも許さない
+  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  window.webContents.on('will-navigate', (event) => event.preventDefault())
+  loadRenderer(window, view).catch(() => undefined)
+  return window
+}
+
+/** コマンドを動かす。どのコマンドも、終えるときに結果かわけを出してアプリを終える */
+function runCommand(request: CommandRequest): void {
+  switch (request.command) {
+    case 'shot':
+      void runShot(request, (width, height) => openCommandWindow('shot', width, height))
+      return
+    case 'outline':
+      void runOutline(request)
+      return
+    case 'edit':
+      void runEdit(request, (width, height) => openCommandWindow('measure', width, height))
+      return
   }
 }
 
@@ -85,6 +146,21 @@ function isWebUrl(url: string): boolean {
 // initialization and is ready to create browser windows.
 // Some APIs can only be used after this event occurs.
 app.whenReady().then(() => {
+  // コマンドの起動では、窓を出さずに盤面を扱って終える（Mac の Dock にも出さない）
+  if (commandArgs !== null) {
+    app.dock?.hide()
+    if (!commandArgs.ok) {
+      process.stderr.write(`braincanvas: ${commandArgs.error}\n`, () => app.exit(2))
+      return
+    }
+    if ('help' in commandArgs) {
+      finishCommand(0, null, commandHelp(commandArgs.help))
+      return
+    }
+    runCommand(commandArgs.request)
+    return
+  }
+
   // Set app user model id for windows
   electronApp.setAppUserModelId('com.electron')
 
@@ -215,12 +291,15 @@ app.whenReady().then(() => {
 
 // コマンドから起動したアプリは、Mac でも窓を閉じたら終わる。起動するたびに別のアプリとして動くため、
 // 残ると Dock に並び続け、コマンドもビルドし直さなくなる
-const launchedWithFolder = launchFolderArg(process.argv, Boolean(process.defaultApp)) !== null
+const launchedWithFolder =
+  commandArgs === null && launchFolderArg(process.argv, Boolean(process.defaultApp)) !== null
 
 // Quit when all windows are closed, except on macOS. There, it's common
 // for applications and their menu bar to stay active until the user quits
 // explicitly with Cmd + Q.
+// コマンドの起動は、終えるときに自分で終える
 app.on('window-all-closed', () => {
+  if (commandArgs !== null) return
   if (process.platform !== 'darwin' || launchedWithFolder) {
     app.quit()
   }

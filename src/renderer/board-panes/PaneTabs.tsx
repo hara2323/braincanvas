@@ -1,4 +1,4 @@
-import { Columns2, PanelLeftClose, PanelRightClose, X } from 'lucide-react'
+import { Columns2, PanelLeft, PanelLeftClose, PanelRightClose, X } from 'lucide-react'
 import { cn } from 'cn'
 import type { BoardEntry } from '../../board/board-entry'
 import type { Pane } from './pane-layout'
@@ -20,6 +20,8 @@ interface PaneTabsProps {
   onSplit?: () => void
   /** この画面を閉じる。渡したとき（2 画面のとき）だけ帯の右端にボタンを出す */
   onClosePane?: () => void
+  /** 左の一覧を開く。渡したとき（一覧を閉じている間の左の画面）だけ帯の左端にボタンを出す */
+  onShowList?: () => void
 }
 
 // ドラッグで運ぶタブの種類。カードの入力欄などが文字として受け取らないよう、text/plain にはしない
@@ -59,7 +61,7 @@ function BarButton({
 }
 
 // 画面の上のタブの帯。押すとその盤面を表に出し、× で閉じる。つまんで動かすと、分けたりもう一方の画面へ移したりできる。
-// 右端に、左右に分ける・画面を閉じるボタン
+// 右端に、左右に分ける・画面を閉じるボタン。一覧を閉じている間は、左の画面の帯の左端に一覧を開くボタン
 function PaneTabs({
   pane,
   boards,
@@ -70,10 +72,18 @@ function PaneTabs({
   onDragTab,
   onDragTabEnd,
   onSplit,
-  onClosePane
+  onClosePane,
+  onShowList
 }: PaneTabsProps): React.JSX.Element {
   return (
     <div className="flex h-9 shrink-0 items-end border-b bg-muted/40 pl-1">
+      {onShowList !== undefined && (
+        <div className="flex h-full shrink-0 items-center pr-1">
+          <BarButton label="一覧を開く" onClick={onShowList}>
+            <PanelLeft className="size-4" />
+          </BarButton>
+        </div>
+      )}
       <div className="flex min-w-0 flex-1 items-end gap-0.5 overflow-x-auto">
         {pane.tabs.map((path) => {
           const current = path === pane.current

@@ -2,10 +2,11 @@ import { useEffect, useState } from 'react'
 import type { OpenedFolder } from '../board/board-entry'
 import BoardList from './board-list/BoardList'
 import NewBoardDialog from './board-list/NewBoardDialog'
+import { isListToggleKey } from './board-list/list-toggle-key'
 import BoardPanes from './board-panes/BoardPanes'
 import { EMPTY_LAYOUT, activeBoard, keepBoards, openBoard } from './board-panes/pane-layout'
 
-// メイン画面：左に盤面の一覧、右に盤面の画面（タブで切り替える）
+// メイン画面：左に盤面の一覧（閉じられる）、右に盤面の画面（タブで切り替える）
 function App(): React.JSX.Element {
   const [folder, setFolder] = useState<OpenedFolder | null>(null)
   // 画面とタブ。一覧で押した盤面は、使っている画面のタブに開く
@@ -13,12 +14,25 @@ function App(): React.JSX.Element {
   const selectedPath = activeBoard(layout)
   // 新しい盤面を作る画面を出しているか
   const [creating, setCreating] = useState(false)
+  // 左の一覧を出しているか。アプリを開き直すと、いつも出した状態で始まる（覚えない）
+  const [listOpen, setListOpen] = useState(true)
 
   // コマンドから起動したときは、渡されたフォルダを開く
   useEffect(() => {
     void window.braincanvas.launchFolder().then((opened) => {
       if (opened !== null) setFolder(opened)
     })
+  }, [])
+
+  // ⌘\（Windows・Linux では Ctrl+\）で一覧を開け閉めする。書いている途中でも効かせる（文字は入らない）
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (!isListToggleKey(event)) return
+      event.preventDefault()
+      setListOpen((open) => !open)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
   }, [])
 
   const openFolder = async (): Promise<void> => {
@@ -54,16 +68,25 @@ function App(): React.JSX.Element {
 
   return (
     <div className="flex h-full">
-      <BoardList
-        folder={folder}
-        selectedPath={selectedPath}
-        onOpenFolder={openFolder}
-        onReload={() => void reloadBoards()}
-        onNewBoard={() => setCreating(true)}
-        onSelect={(path) => setLayout((current) => openBoard(current, path))}
-      />
+      {listOpen && (
+        <BoardList
+          folder={folder}
+          selectedPath={selectedPath}
+          onOpenFolder={openFolder}
+          onReload={() => void reloadBoards()}
+          onNewBoard={() => setCreating(true)}
+          onSelect={(path) => setLayout((current) => openBoard(current, path))}
+          onHide={() => setListOpen(false)}
+        />
+      )}
       <main className="min-w-0 flex-1">
-        <BoardPanes layout={layout} boards={folder?.boards ?? []} onChange={setLayout} />
+        {/* 一覧を閉じている間は、左の画面のタブの帯の左端に開くボタンを出す */}
+        <BoardPanes
+          layout={layout}
+          boards={folder?.boards ?? []}
+          onChange={setLayout}
+          onShowList={listOpen ? undefined : () => setListOpen(true)}
+        />
       </main>
       {creating && (
         <NewBoardDialog

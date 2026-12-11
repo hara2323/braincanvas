@@ -1,4 +1,4 @@
-import { FolderOpen, Plus, RotateCw } from 'lucide-react'
+import { FolderOpen, PanelLeft, Plus, RotateCw } from 'lucide-react'
 import { cn } from 'cn'
 import type { OpenedFolder } from '../../board/board-entry'
 import { Button } from '../ui/Button'
@@ -12,6 +12,8 @@ interface BoardListProps {
   /** 新しい盤面を作る画面を出す */
   onNewBoard: () => void
   onSelect: (path: string) => void
+  /** 一覧を閉じる（盤面を広げる） */
+  onHide: () => void
 }
 
 // 左の盤面の一覧。開いたフォルダの中の盤面を、更新が新しい順に並べる
@@ -21,7 +23,8 @@ function BoardList({
   onOpenFolder,
   onReload,
   onNewBoard,
-  onSelect
+  onSelect,
+  onHide
 }: BoardListProps): React.JSX.Element {
   // 新しい盤面は、フォルダを開いているときだけ作れる
   const newBoardButton = (
@@ -57,6 +60,16 @@ function BoardList({
           <Button variant="outline" size="sm" onClick={onOpenFolder}>
             <FolderOpen />
             フォルダを開く
+          </Button>
+          {/* 開くボタン（左の画面のタブの帯）と同じ絵にする。「この画面を閉じる」の絵と見分けるため */}
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label="一覧を閉じる"
+            title="一覧を閉じる"
+            onClick={onHide}
+          >
+            <PanelLeft />
           </Button>
         </div>
       </div>

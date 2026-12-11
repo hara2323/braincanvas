@@ -64,7 +64,8 @@ function isCommandName(value: string): value is CommandName {
  * 入口が 2 番目に入る）。最初の `-` で始まらない引数がコマンドの名前なら、コマンドの起動とする
  * （フォルダを開く起動では、コマンドがフォルダを絶対パスにして渡すので、コマンドの名前にはならない）。
  * コマンドの名前の後のどこかに -h か --help があれば、ほかの引数は見ずに、そのコマンドの書き方を出す頼みにする。
- * コマンドのオプションのほかの `-` で始まる引数は、Chromium のものとみなして飛ばす
+ * コマンドの名前より前の `-` で始まる引数は、Chromium のもの（パッケージにした起動の --no-sandbox など）とみなして飛ばす。
+ * 名前より後ろの知らないオプションでは止める（--dryrun のような打ち間違いで、試しのつもりが盤面に書かないように）
  */
 export function readCommandArgs(argv: readonly string[], defaultApp: boolean): CommandArgs | null {
   const args = argv.slice(defaultApp ? 2 : 1)
@@ -87,7 +88,12 @@ export function readCommandArgs(argv: readonly string[], defaultApp: boolean): C
       i++
     } else if (FLAG_OPTIONS[name].includes(arg)) {
       flags.add(arg)
-    } else if (!arg.startsWith('-')) {
+    } else if (arg.startsWith('-')) {
+      return {
+        ok: false,
+        error: `知らないオプションです: ${arg}（書き方は braincanvas ${name} --help）`
+      }
+    } else {
       positional.push(arg)
     }
   }

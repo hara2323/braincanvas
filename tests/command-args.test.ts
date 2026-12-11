@@ -57,10 +57,14 @@ describe('readCommandArgs', () => {
     })
   })
 
-  it('ほかのコマンドのオプションは、そのコマンドでは受けない（Chromium の引数とみなして飛ばす）', () => {
+  it('コマンドの名前より後ろの知らないオプション（ほかのコマンドのオプションや打ち間違い）では止める', () => {
     expect(readCommandArgs(argv('outline', '/b/x.canvas', '--out', '/tmp/s'), true)).toEqual({
       ok: false,
-      error: '盤面ファイルは 1 つだけ指定してください: /b/x.canvas /tmp/s'
+      error: '知らないオプションです: --out（書き方は braincanvas outline --help）'
+    })
+    expect(readCommandArgs(argv('edit', '/b/x.canvas', '--dryrun'), true)).toEqual({
+      ok: false,
+      error: '知らないオプションです: --dryrun（書き方は braincanvas edit --help）'
     })
   })
 

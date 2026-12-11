@@ -306,6 +306,114 @@ describe('planEdits', () => {
   })
 })
 
+describe('planEdits：相手を決めて置く', () => {
+  const box = (board: Board, id: string): number[] => {
+    const node = board.nodes.find((each) => each.id === id)!
+    return [node.x, node.y, node.width, node.height]
+  }
+  // 一番上（自由な置き方）に、枠「比較」と枠「Y」が横に並び、「比較」の下にカード z
+  const topBoard = (): BoardNode[] => [
+    frame('cmp', 0, 0, 340, 200, '比較'),
+    frame('y', 400, 0, 340, 300, 'Y'),
+    card('z', 0, 300, '## z')
+  ]
+
+  it('at: start で一番上の全部の上に枠を作り、中身を入れたら上へ伸ばす（今あるものは動かさない）', () => {
+    const { board, plan } = run(
+      topBoard(),
+      [
+        '{"op": "frame", "label": "RQ", "key": "rq", "at": "start"}',
+        '{"op": "put", "in": "rq", "items": [{"text": "## RQ\\n問い"}, {"text": "## 立ち位置\\n- a\\n- b"}]}'
+      ].join('\n')
+    )
+    expect(box(board, 'new1')).toEqual([0, -340, 340, 300])
+    expect(box(board, 'new2')).toEqual([40, -300, 260, 80])
+    expect(box(board, 'new3')).toEqual([40, -180, 260, 100])
+    expect(box(board, 'cmp')).toEqual([0, 0, 340, 200])
+    expect(box(board, 'z')).toEqual([0, 300, 260, 80])
+    expect(plan.counts.reflowed).toBe(0)
+    expect(outline(board).split('\n')[1]).toBe('枠「RQ」 new1  縦 1 列')
+    expect(findLayoutProblems(board)).toEqual([])
+  })
+
+  it('in を省くと相手の入っている所に入れる。今あるものを相手の隣へ移し、場所がなければ相手の側をずらす', () => {
+    // 自由な置き方の枠 F に a・b・c。外にカード d
+    const nodes = [
+      frame('F', 0, 0, 800, 400, 'F'),
+      card('a', 40, 40),
+      card('b', 400, 40),
+      card('c', 40, 200),
+      card('d', 0, 600)
+    ]
+    const moved = run(nodes, '{"op": "put", "items": ["d"], "rightOf": "c"}').board
+    expect(box(moved, 'd')).toEqual([340, 200, 260, 80])
+    expect(outline(moved)).toContain(
+      '枠「F」 F  自由な置き方\n  a  ## a\n  b  ## b\n  c  ## c\n  d  ## d'
+    )
+
+    const added = run(nodes, '{"op": "put", "items": [{"text": "## n"}], "below": "a"}').board
+    expect(box(added, 'new1')).toEqual([40, 160, 260, 60])
+    expect(box(added, 'c')[1]).toBe(260)
+    expect(box(added, 'b')[1]).toBe(40)
+    expect(findLayoutProblems(added)).toEqual([])
+  })
+
+  it('何個も入れると、上下なら上から下へ、左右なら左から右へ、書いた順に並べる', () => {
+    const items = '"items": [{"text": "## 1"}, {"text": "## 2"}]'
+    const above = run(topBoard(), `{"op": "put", ${items}, "above": "z"}`).board
+    // 比較の下（200）と z（300）の間には入らないので、比較の 40 下から並べ、z をその分ずらす
+    expect([box(above, 'new1')[1], box(above, 'new2')[1]]).toEqual([240, 340])
+    expect(box(above, 'z')[1]).toBe(440)
+    expect(box(above, 'cmp')[1]).toBe(0)
+    const left = run(topBoard(), `{"op": "put", ${items}, "leftOf": "比較"}`).board
+    expect([box(left, 'new1')[0], box(left, 'new2')[0]]).toEqual([-600, -300])
+    expect(box(left, 'cmp')[0]).toBe(0)
+  })
+
+  it('縦 1 列の枠では、上下は並びの前後になる。左右なら、中身が相手だけなら横 1 行に、ほかにもあれば自由な置き方にする', () => {
+    const column = [frame('C', 0, 0, 340, 280, '列'), card('a', 40, 40), card('b', 40, 160)]
+    const between = run(column, '{"op": "put", "items": [{"text": "## n"}], "above": "b"}').board
+    expect(box(between, 'new1')).toEqual([40, 160, 260, 60])
+    expect(box(between, 'b')[1]).toBe(260)
+    expect(outline(between)).toContain('枠「列」 C  縦 1 列')
+
+    const beside = run(column, '{"op": "put", "items": [{"text": "## n"}], "rightOf": "a"}').board
+    expect(box(beside, 'new1')).toEqual([340, 40, 260, 60])
+    expect(box(beside, 'b')[1]).toBe(160)
+    expect(outline(beside)).toContain('枠「列」 C  自由な置き方')
+    expect(findLayoutProblems(beside)).toEqual([])
+
+    const single = [frame('S', 0, 0, 340, 160, '1 枚'), card('a', 40, 40)]
+    const row = run(single, '{"op": "put", "items": [{"text": "## n"}], "rightOf": "a"}').board
+    expect(box(row, 'new1')).toEqual([340, 40, 260, 60])
+    expect(box(row, 'S')).toEqual([0, 0, 640, 160])
+    expect(outline(row)).toContain('枠「1 枚」 S  横 1 行')
+
+    // 一番上に枠が 1 つだけでも、右に枠を作れる
+    const top = run(
+      [frame('X', 0, 0, 340, 200, 'X')],
+      '{"op": "frame", "label": "右", "rightOf": "X"}'
+    ).board
+    expect(box(top, 'new1')).toEqual([380, 0, 340, 120])
+    expect(outline(top).split('\n')[0]).toBe('カード 0・枠 2・線 0。一番上は横 1 行')
+  })
+
+  it('自由な置き方の所での after・before と、入れるもの自身を相手にするのは止める', () => {
+    expect(failure(topBoard(), '{"op": "put", "items": [{"text": "## n"}], "after": "z"}')).toBe(
+      '1 番目の操作（put）：盤面の一番上は自由な置き方なので、after・before は使えません。above・below・leftOf・rightOf か at を使ってください'
+    )
+    expect(failure(topBoard(), '{"op": "put", "items": ["z"], "above": "z"}')).toBe(
+      '1 番目の操作（put）：カード z（## z）は入れるものなので、位置の相手にはできません'
+    )
+    // 縦 1 列の枠の中なら、in を省いても after で入れられる
+    const { board } = run(
+      pointBoard(),
+      '{"op": "put", "items": [{"text": "## n"}], "after": "click"}'
+    )
+    expect(outline(board)).toContain('  click  ## 人のクリック\n  new1  ## n\n  vlm')
+  })
+})
+
 describe('measureRequests', () => {
   it('新しいカードは新しいカードの幅で、文を変えるカードはそのカードの幅で測る。同じものは 1 つ', () => {
     const ops = readEditOps(

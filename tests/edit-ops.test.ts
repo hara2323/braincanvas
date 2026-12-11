@@ -16,8 +16,17 @@ describe('readEditOps', () => {
           op: 'put',
           in: 'high',
           items: ['c1', { text: '## 新しい', color: '4', key: 'n' }],
-          position: { after: 'c0' }
+          position: { side: 'after', ref: 'c0' }
         }
+      ]
+    })
+    expect(
+      readEditOps('{"op": "frame", "leftOf": "f"}\n{"op": "put", "items": ["c"], "above": "d"}')
+    ).toEqual({
+      ok: true,
+      ops: [
+        { op: 'frame', position: { side: 'leftOf', ref: 'f' } },
+        { op: 'put', items: ['c'], position: { side: 'above', ref: 'd' } }
       ]
     })
     expect(readEditOps('[{"op": "rename", "id": "f", "label": ""}]')).toEqual({
@@ -77,7 +86,7 @@ describe('readEditOps', () => {
       '1 番目の操作：items の 1 番目：color は "1"〜"6" か "#rrggbb" にしてください'
     )
     expect(error('{"op": "put", "items": ["c"], "at": "start", "after": "d"}')).toBe(
-      '1 番目の操作：at・after・before は 1 つだけ書いてください：at、after'
+      '1 番目の操作：at・after・before・above・below・leftOf・rightOf は 1 つだけ書いてください：at、after'
     )
     expect(error('{"op": "text", "id": "c", "text": "## B"}')).toBe(
       '1 番目の操作：was がありません'

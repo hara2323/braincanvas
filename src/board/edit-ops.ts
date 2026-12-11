@@ -4,8 +4,13 @@
 
 import { isCanvasColor, type CanvasColor } from './board-model'
 
-/** 入れる場所。並びの先頭か末尾、または今ある中身の後か前 */
-export type Position = { at: 'start' | 'end' } | { after: string } | { before: string }
+/** 相手との位置。after・before は並びの後か前、above・below・leftOf・rightOf は相手の上・下・左・右 */
+export type Side = 'after' | 'before' | 'above' | 'below' | 'leftOf' | 'rightOf'
+
+const SIDES: readonly Side[] = ['after', 'before', 'above', 'below', 'leftOf', 'rightOf']
+
+/** 入れる場所。並びの先頭か末尾、または今ある中身（ref）との位置 */
+export type Position = { at: 'start' | 'end' } | { side: Side; ref: string }
 
 /** 新しく作るカード */
 export interface NewCardSpec {
@@ -50,8 +55,8 @@ type JsonObject = Record<string, unknown>
 
 /** 操作ごとの、書いてよい項目 */
 const FIELDS: Record<EditOp['op'], readonly string[]> = {
-  frame: ['label', 'in', 'at', 'after', 'before', 'color', 'key'],
-  put: ['in', 'items', 'at', 'after', 'before'],
+  frame: ['label', 'in', 'at', ...SIDES, 'color', 'key'],
+  put: ['in', 'items', 'at', ...SIDES],
   delete: ['id', 'was', 'contents'],
   text: ['id', 'was', 'text'],
   color: ['id', 'color'],
@@ -236,14 +241,17 @@ class FieldReader {
     return value as LineArrow
   }
 
-  /** 入れる場所。at・after・before のどれか 1 つ（なければ末尾） */
+  /** 入れる場所。at か、相手との位置（after・before・above・below・leftOf・rightOf）のどれか 1 つ（なければ末尾） */
   position(): Position {
-    const given = ['at', 'after', 'before'].filter((key) => this.value[key] !== undefined)
+    const keys = ['at', ...SIDES]
+    const given = keys.filter((key) => this.value[key] !== undefined)
     if (given.length > 1) {
-      this.fail(`at・after・before は 1 つだけ書いてください：${given.join('、')}`)
+      this.fail(`${keys.join('・')} は 1 つだけ書いてください：${given.join('、')}`)
       return { at: 'end' }
     }
-    if (given[0] === 'at') {
+    const key = given[0]
+    if (key === undefined) return { at: 'end' }
+    if (key === 'at') {
       const at = this.value.at
       if (at !== 'start' && at !== 'end') {
         this.fail('at は "start" か "end" にしてください')
@@ -251,9 +259,7 @@ class FieldReader {
       }
       return { at }
     }
-    if (given[0] === 'after') return { after: this.name('after') ?? '' }
-    if (given[0] === 'before') return { before: this.name('before') ?? '' }
-    return { at: 'end' }
+    return { side: key as Side, ref: this.name(key) ?? '' }
   }
 
   /** put の items：今あるものを指す名前か、新しいカード（text・color・key） */

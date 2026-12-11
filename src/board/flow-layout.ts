@@ -2,9 +2,11 @@
 // - 枠の中の並びの向き（縦 1 列・横 1 行・自由な置き方）は、始めの位置から決めて守る。空の枠と新しい枠は縦 1 列
 // - 触った所より後ろのものだけを、増えた・減った分だけずらす。前のもの・並びの間隔は変えない
 // - 枠の大きさは、中身に合わせて伸び縮みさせる（中身の外の余白は始めのまま）。伸び縮みは外側の枠へ順に伝える
-// - 自由な置き方の枠と盤面の一番上では、今あるものを動かさない。足すものは今あるものの下に縦に足し、
+// - 自由な置き方の枠と盤面の一番上では、今あるものを動かさない。足すものは、今あるものの下か、全部の上か、
+//   相手の上・下・左・右に置く。相手との間に場所がなければ、相手の側を足りない分だけ下・右へずらす。
 //   伸びたものの下にあって横の範囲が重なるもの・右にあって縦の範囲が重なるものは、伸びた分だけ下・右へずらす
-//   （縮んでも寄せない。一度縮んでからまた伸びたときは、それまでで一番大きかったときを超えた分だけずらす）
+//   （縮んでも寄せない。一度縮んでからまた伸びたときは、それまでで一番大きかったときを超えた分だけずらす）。
+//   上・左に置いたものは、伸びたら、手前の空いている分だけ上・左へ伸ばす
 
 import { PLACEMENT_GAP } from './card-placement'
 import type { Geometry } from './board-edit'
@@ -23,6 +25,14 @@ export const MIN_FRAME_WIDTH = 260 + 2 * FLOW_GAP
 
 /** 入れ物：枠の id か、盤面の一番上（undefined） */
 export type ContainerId = string | undefined
+
+/** 自由な置き方の入れ物で置く所：今あるものの下（end）か、全部の上（top）か、相手 ref の上・下・左・右 */
+export type FreeSpot =
+  | { side: 'end' }
+  | { side: 'top' }
+  | { side: 'above' | 'below' | 'leftOf' | 'rightOf'; ref: string }
+
+type Axis = 'x' | 'y'
 
 /** 枠の縁と中身の間の余白。始めに中身がなかった枠は、大きさを中身に合わせて伸ばすだけにする（縮めない） */
 interface Pads {
@@ -43,6 +53,8 @@ export class FlowLayout {
   private readonly pads = new Map<string, Pads>()
   // 自由な置き方の入れ物の中で大きさの変わったノードの、それまでで一番遠い右端と下端
   private readonly reaches = new Map<string, { right: number; bottom: number }>()
+  // 自由な置き方の入れ物で、相手の上（y）か左（x）に置いたノード。伸びたら、その向きの手前へ伸ばす
+  private readonly anchors = new Map<string, Axis>()
 
   /** 位置の書いてあるノードで入れ子を組み立てる（位置のないノードは扱わない）。ノードは写しを持つ */
   constructor(board: Board) {
@@ -87,21 +99,27 @@ export class FlowLayout {
     return this.flows.get(container) ?? 'column'
   }
 
+  /** 入れ物の並びの向きを変える（今ある中身は動かさない） */
+  setFlow(container: ContainerId, flow: 'column' | 'row' | 'free'): void {
+    this.flows.set(container, flow)
+  }
+
   /** id のノードの中に入っているものの id（中の枠の中身も） */
   descendants(id: string): string[] {
     return this.children(id).flatMap((child) => [child, ...this.descendants(child)])
   }
 
-  /** 新しいノードを入れ物の index 番目に入れる。枠なら中身のない枠として扱う（並びは縦 1 列）。
-   * 新しい枠の余白は、同じ入れ物の中身のある枠に合わせ（なければ FLOW_GAP）、中身を入れたらその余白で大きさを合わせる */
-  addNode(node: BoardNode, container: ContainerId, index: number): void {
+  /** 新しいノードを入れ物の where（並びなら何番目か、自由な置き方なら置く所）に入れる。枠なら中身のない枠として扱う
+   * （並びは縦 1 列）。新しい枠の余白は、同じ入れ物の中身のある枠に合わせ（なければ FLOW_GAP）、中身を入れたら
+   * その余白で大きさを合わせる */
+  addNode(node: BoardNode, container: ContainerId, where: number | FreeSpot): void {
     this.nodes.set(node.id, { ...node })
     if (node.type === 'group') {
       this.childLists.set(node.id, [])
       this.flows.set(node.id, 'column')
       this.pads.set(node.id, { ...this.siblingPads(container, node.id), wasEmpty: false })
     }
-    this.insert(node.id, container, index)
+    this.insert(node.id, container, where)
   }
 
   /** ノードを消す。枠なら中身も消す。抜いた所は並びに合わせて詰める */
@@ -224,9 +242,18 @@ export class FlowLayout {
     return { x: frame.x + pads.left, y: frame.y + pads.top }
   }
 
-  /** id（新しいものか、detach で抜いたもの）を、入れ物の index 番目に入れて位置を決める（中身ごと動かす）。
-   * 自由な置き方の入れ物では、index に関わらず今あるものの下に足す */
-  insert(id: string, container: ContainerId, index: number): void {
+  /** 自由な置き方の入れ物で、上・左へ置いてよい所の端。枠なら縁から余白（FLOW_GAP より広ければ FLOW_GAP）だけ内側、
+   * 盤面の一番上なら端はない */
+  private innerLimit(container: ContainerId, axis: Axis): number {
+    if (container === undefined) return -Infinity
+    const frame = this.nodes.get(container)!
+    const pads = this.pads.get(container) ?? DEFAULT_PADS
+    return frame[axis] + Math.min(axis === 'x' ? pads.left : pads.top, FLOW_GAP)
+  }
+
+  /** id（新しいものか、detach で抜いたもの）を、入れ物の where に入れて位置を決める（中身ごと動かす）。
+   * 並び（縦 1 列・横 1 行）には何番目かで入れる。自由な置き方の入れ物には置く所で入れ、番号なら今あるものの下に足す */
+  insert(id: string, container: ContainerId, where: number | FreeSpot): void {
     this.rememberChain(container)
     const list = this.listOf(container)
     const flow = this.flowOf(container)
@@ -235,12 +262,11 @@ export class FlowLayout {
     const start = this.innerStart(container)
 
     if (flow === 'free') {
-      // 今あるものは動かさず、その下に足す（場所の指定は使わない）
-      const x = boxes.length > 0 ? Math.min(...boxes.map((b) => b.x)) : start.x
-      const y = boxes.length > 0 ? Math.max(...boxes.map(bottom)) + FLOW_GAP : start.y
-      this.shift(id, x - node.x, y - node.y)
-      list.push(id)
+      this.placeFree(id, container, typeof where === 'number' ? { side: 'end' } : where)
     } else {
+      if (typeof where !== 'number') throw new Error('並びの入れ物には、何番目かで入れます')
+      const index = where
+      this.anchors.delete(id)
       const axis = flow === 'row' ? 'x' : 'y'
       const cross = flow === 'row' ? 'y' : 'x'
       const gap = this.gapIn(list, axis, id)
@@ -266,6 +292,94 @@ export class FlowLayout {
     }
     this.parents.set(id, container)
     this.fit(container)
+  }
+
+  /** 自由な置き方の入れ物で、id（まだ入れ物の並びにない）を spot に置き、並びの末尾に足す */
+  private placeFree(id: string, container: ContainerId, spot: FreeSpot): void {
+    const node = this.nodes.get(id)!
+    const list = this.listOf(container)
+    let target: { x: number; y: number }
+    if (list.length === 0) {
+      target = this.innerStart(container)
+      this.anchors.delete(id)
+    } else if (spot.side === 'end') {
+      // 今あるものは動かさず、その下の左端に足す
+      const boxes = list.map((each) => this.box(each))
+      target = {
+        x: Math.min(...boxes.map((b) => b.x)),
+        y: Math.max(...boxes.map(bottom)) + FLOW_GAP
+      }
+      this.anchors.delete(id)
+    } else {
+      target = this.besideSpot(id, container, spot)
+    }
+    this.shift(id, target.x - node.x, target.y - node.y)
+    list.push(id)
+  }
+
+  /** 相手（top なら今あるもの全部を囲む四角）の上・下・左・右に、間を FLOW_GAP あけて置く位置。
+   * 相手より手前から始まっていて範囲の重なるもの（と枠の縁）は動かさず、間に場所がなければそのすぐ後に置く。
+   * 相手の側（相手と、その先にあって範囲の重なるもの）は、置いたものとの間が FLOW_GAP になるまで先へずらす */
+  private besideSpot(
+    id: string,
+    container: ContainerId,
+    spot: Exclude<FreeSpot, { side: 'end' }>
+  ): { x: number; y: number } {
+    const node = this.nodes.get(id)!
+    const axis: Axis = spot.side === 'leftOf' || spot.side === 'rightOf' ? 'x' : 'y'
+    const cross: Axis = axis === 'x' ? 'y' : 'x'
+    const forward = spot.side === 'below' || spot.side === 'rightOf'
+    const others = this.children(container).filter((each) => each !== id)
+    const ref =
+      spot.side === 'top' ? boundsOf(others.map((each) => this.box(each))) : this.box(spot.ref)
+
+    const placed: Geometry = { x: 0, y: 0, width: node.width, height: node.height }
+    placed[cross] = ref[cross]
+    placed[axis] = forward ? end(ref, axis) + FLOW_GAP : ref[axis] - FLOW_GAP - size(placed, axis)
+    // ここより手前から始まるものは動かさない
+    const threshold = forward ? end(ref, axis) : ref[axis]
+    let earliest = this.innerLimit(container, axis)
+    for (const other of others) {
+      const box = this.box(other)
+      if (box[axis] < threshold && spansOverlap(box, placed, cross)) {
+        earliest = Math.max(earliest, end(box, axis) + FLOW_GAP)
+      }
+    }
+    placed[axis] = Math.max(placed[axis], earliest)
+
+    const ahead = others.filter((other) => this.box(other)[axis] >= threshold)
+    const starts = ahead
+      .map((other) => this.box(other))
+      .filter((box) => spansOverlap(box, placed, cross))
+      .map((box) => box[axis])
+    const need = end(placed, axis) + FLOW_GAP - Math.min(...starts)
+    if (need > 0) this.pushChain(ahead, placed, axis, need)
+
+    if (forward) this.anchors.delete(id)
+    else this.anchors.set(id, axis)
+    return { x: placed.x, y: placed.y }
+  }
+
+  /** 上か左（axis の手前）に置いたノード id が before から伸びたとき、手前の空いている分だけ、伸びた分を手前へ戻す
+   * （先のものを押さずに済むように）。手前から始まっていて範囲の重なるものと枠の縁までは、FLOW_GAP をあける */
+  private growBack(id: string, container: ContainerId, before: Geometry, axis: Axis): void {
+    const box = this.box(id)
+    const grown = end(box, axis) - end(before, axis)
+    if (grown <= 0) return
+    const cross: Axis = axis === 'x' ? 'y' : 'x'
+    let earliest = this.innerLimit(container, axis)
+    for (const other of this.children(container)) {
+      if (other === id) continue
+      const each = this.box(other)
+      if (each[axis] < box[axis] && spansOverlap(each, box, cross)) {
+        earliest = Math.max(earliest, end(each, axis) + FLOW_GAP)
+      }
+    }
+    const back = Math.min(grown, Math.max(0, box[axis] - earliest))
+    // それまでで一番遠い右端・下端は、戻した分だけずらさない（先のものは、その端まではもう避けている）
+    const reach = this.reaches.get(id)
+    this.shift(id, axis === 'x' ? -back : 0, axis === 'y' ? -back : 0)
+    if (reach !== undefined) this.reaches.set(id, reach)
   }
 
   /** id を入れ物から抜く（ノードは残す）。並びなら、後ろのものを詰めて抜いた所に寄せる */
@@ -295,6 +409,8 @@ export class FlowLayout {
     this.rememberPads(container)
     const list = this.listOf(container)
     const flow = this.flowOf(container)
+    const anchor = this.anchors.get(id)
+    if (flow === 'free' && anchor !== undefined) this.growBack(id, container, before, anchor)
     const after = this.box(id)
     const later = list.slice(list.indexOf(id) + 1)
     if (flow === 'column') {
@@ -332,14 +448,20 @@ export class FlowLayout {
     container: ContainerId,
     id: string,
     before: Geometry,
-    axis: 'x' | 'y',
+    axis: Axis,
     amount: number
   ): void {
-    const cross = axis === 'y' ? 'x' : 'y'
     const ahead = this.children(container).filter(
       (other) => other !== id && this.box(other)[axis] >= end(before, axis)
     )
-    const selected: Geometry[] = [before]
+    this.pushChain(ahead, before, axis, amount)
+  }
+
+  /** ahead のうち、seed ともう一方の向きの範囲が重なるものと、それと範囲の重なるもの（順にたどる）を、
+   * amount だけ axis の向きへずらす */
+  private pushChain(ahead: readonly string[], seed: Geometry, axis: Axis, amount: number): void {
+    const cross = axis === 'y' ? 'x' : 'y'
+    const selected: Geometry[] = [seed]
     const moving: string[] = []
     for (let added = true; added;) {
       added = false
@@ -392,7 +514,7 @@ export class FlowLayout {
   /** 並び list に足すときの、axis の向きの間隔。今の間隔のうち一番狭いものを MIN_GAP〜FLOW_GAP に収めたもの
    * （詰めた並びには詰めて足し、間の空いた並びにも FLOW_GAP より広くはあけない）。間隔がなければ FLOW_GAP。
    * 縦に積む並びで名前のある枠があれば、名前の分をあける */
-  private gapIn(list: readonly string[], axis: 'x' | 'y', adding: string): number {
+  private gapIn(list: readonly string[], axis: Axis, adding: string): number {
     const boxes = list.map((id) => this.box(id))
     const gaps = boxes.slice(1).map((box, index) => box[axis] - end(boxes[index], axis))
     const fitting = gaps.filter((gap) => gap >= 0)
@@ -437,11 +559,27 @@ function bottom(box: Geometry): number {
   return box.y + box.height
 }
 
-function end(box: Geometry, axis: 'x' | 'y'): number {
+function end(box: Geometry, axis: Axis): number {
   return axis === 'x' ? right(box) : bottom(box)
 }
 
+function size(box: Geometry, axis: Axis): number {
+  return axis === 'x' ? box.width : box.height
+}
+
+/** 四角すべてを囲む四角（四角は 1 つ以上） */
+function boundsOf(boxes: readonly Geometry[]): Geometry {
+  const x = Math.min(...boxes.map((box) => box.x))
+  const y = Math.min(...boxes.map((box) => box.y))
+  return {
+    x,
+    y,
+    width: Math.max(...boxes.map(right)) - x,
+    height: Math.max(...boxes.map(bottom)) - y
+  }
+}
+
 /** axis の向きの範囲が重なるか（触れているだけなら重ならない） */
-function spansOverlap(a: Geometry, b: Geometry, axis: 'x' | 'y'): boolean {
+function spansOverlap(a: Geometry, b: Geometry, axis: Axis): boolean {
   return a[axis] < end(b, axis) && b[axis] < end(a, axis)
 }

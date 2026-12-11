@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Board, BoardNode, Card, Frame } from '../src/board/board-model'
-import { FlowLayout, MIN_FRAME_WIDTH } from '../src/board/flow-layout'
+import { FlowLayout, MIN_FRAME_WIDTH, type FreeSpot } from '../src/board/flow-layout'
 
 const card = (id: string, x: number, y: number, height = 100, width = 260): Card => ({
   id,
@@ -227,6 +227,84 @@ describe('FlowLayout：横 1 行と自由な置き方', () => {
     layout.addNode(card('b', 9, 9, 100), undefined, 1)
     expect(boxOf(layout, 'a')).toEqual([0, 0, 260, 100])
     expect(boxOf(layout, 'b')).toEqual([0, 140, 260, 100])
+  })
+})
+
+describe('FlowLayout：自由な置き方の所で、相手を決めて置く', () => {
+  // 一番上に、カード a・b が横に、a の下に離れて c（自由な置き方）
+  const loose = (cY = 300): Board => board(card('a', 0, 0), card('b', 400, 0), card('c', 0, cY))
+
+  it('相手の上・下・左・右か、全部の上に、間を 40 あけて置く。場所があれば何も動かさない', () => {
+    const placed = (spot: FreeSpot): number[] => {
+      const layout = new FlowLayout(loose())
+      expect(layout.flowOf(undefined)).toBe('free')
+      layout.addNode(card('n', 9, 9, 60), undefined, spot)
+      expect([boxOf(layout, 'a'), boxOf(layout, 'b'), boxOf(layout, 'c')]).toEqual([
+        [0, 0, 260, 100],
+        [400, 0, 260, 100],
+        [0, 300, 260, 100]
+      ])
+      return boxOf(layout, 'n')
+    }
+    expect(placed({ side: 'above', ref: 'a' })).toEqual([0, -100, 260, 60])
+    expect(placed({ side: 'below', ref: 'a' })).toEqual([0, 140, 260, 60])
+    expect(placed({ side: 'leftOf', ref: 'c' })).toEqual([-300, 300, 260, 60])
+    expect(placed({ side: 'rightOf', ref: 'c' })).toEqual([300, 300, 260, 60])
+    expect(placed({ side: 'top' })).toEqual([0, -100, 260, 60])
+  })
+
+  it('相手との間に場所がなければ、間にあるもののすぐ後に置き、相手の側を足りない分だけ下・右へずらす', () => {
+    const below = new FlowLayout(loose())
+    below.addNode(card('n', 0, 0, 200), undefined, { side: 'below', ref: 'a' })
+    expect(boxOf(below, 'n')).toEqual([0, 140, 260, 200])
+    expect(boxOf(below, 'c')[1]).toBe(380)
+    expect(boxOf(below, 'b')[1]).toBe(0)
+
+    const above = new FlowLayout(loose())
+    above.addNode(card('n', 0, 0, 200), undefined, { side: 'above', ref: 'c' })
+    expect(boxOf(above, 'n')).toEqual([0, 140, 260, 200])
+    expect(boxOf(above, 'c')[1]).toBe(380)
+
+    // 左に置くときも、手前（左）にある a は動かさず、a のすぐ右に置いて b をずらす
+    const left = new FlowLayout(loose())
+    left.addNode(card('n', 0, 0, 60), undefined, { side: 'leftOf', ref: 'b' })
+    expect(boxOf(left, 'n')).toEqual([300, 0, 260, 60])
+    expect(boxOf(left, 'b')[0]).toBe(600)
+    expect(boxOf(left, 'a')[0]).toBe(0)
+  })
+
+  it('自由な置き方の枠の中では、縁から余白（40 まで）より外へは置かない', () => {
+    // 枠の上の余白は 200。a と c は縦に重なる範囲、b は a の右
+    const framed = (): Board =>
+      board(frame('F', 0, 0, 800, 600), card('a', 40, 200), card('b', 400, 200), card('c', 40, 400))
+    const roomy = new FlowLayout(framed())
+    roomy.addNode(card('n', 0, 0, 60), 'F', { side: 'top' })
+    expect(boxOf(roomy, 'n')).toEqual([40, 100, 260, 60])
+    expect(boxOf(roomy, 'a')[1]).toBe(200)
+
+    const tall = new FlowLayout(framed())
+    tall.addNode(card('n', 0, 0, 200), 'F', { side: 'top' })
+    expect(boxOf(tall, 'n')).toEqual([40, 40, 260, 200])
+    expect(boxOf(tall, 'a')[1]).toBe(280)
+    expect(boxOf(tall, 'c')[1]).toBe(480)
+    expect(boxOf(tall, 'b')[1]).toBe(200)
+  })
+
+  it('上に置いた枠が中身で伸びたら、上の空いている分だけ上へ伸ばし、足りない分だけ下のものをずらす', () => {
+    const roomy = new FlowLayout(loose(600))
+    roomy.addNode(frame('G', 0, 0, 340, 120), undefined, { side: 'above', ref: 'c' })
+    expect(boxOf(roomy, 'G')).toEqual([0, 440, 340, 120])
+    roomy.addNode(card('n', 0, 0, 100), 'G', 0)
+    expect(boxOf(roomy, 'G')).toEqual([0, 380, 340, 180])
+    expect(boxOf(roomy, 'n')).toEqual([40, 420, 260, 100])
+    expect(boxOf(roomy, 'c')[1]).toBe(600)
+
+    // 上に a があって空きがなければ、伸びた分だけ c をずらす
+    const tight = new FlowLayout(loose())
+    tight.addNode(frame('G', 0, 0, 340, 120), undefined, { side: 'above', ref: 'c' })
+    tight.addNode(card('n', 0, 0, 100), 'G', 0)
+    expect(boxOf(tight, 'G')).toEqual([0, 140, 340, 180])
+    expect(boxOf(tight, 'c')[1]).toBe(360)
   })
 })
 

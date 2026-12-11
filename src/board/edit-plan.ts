@@ -5,8 +5,8 @@
 import { createId, type BoardEdit } from './board-edit'
 import type { Board, BoardNode, Card, Frame, Line, LineEnd } from './board-model'
 import { firstLine } from './board-outline'
-import type { EditOp, LineArrow, Position } from './edit-ops'
-import { EMPTY_FRAME_HEIGHT, FlowLayout, type ContainerId } from './flow-layout'
+import type { EditOp, LineArrow, Position, PutItem } from './edit-ops'
+import { EMPTY_FRAME_HEIGHT, FlowLayout, type ContainerId, type FreeSpot } from './flow-layout'
 
 /** 新しいカードの幅（アプリで足すときと同じ） */
 export const NEW_CARD_WIDTH = 260
@@ -163,9 +163,14 @@ class Planner {
   }
 
   private addFrame(op: Extract<EditOp, { op: 'frame' }>): string | undefined {
-    const container = this.container(op.in)
+    const container = this.container(op.in, op.position)
     if ('error' in container) return container.error
-    const index = this.indexFor(container.id, op.position)
+    const position = this.arrange(container.id, op.position, [])
+    if (typeof position === 'string') return position
+    const index =
+      this.layout.flowOf(container.id) === 'free'
+        ? undefined
+        : this.indexFor(container.id, position)
     if (typeof index === 'string') return index
     const keyError = this.checkKey(op.key)
     if (keyError !== undefined) return keyError
@@ -181,7 +186,7 @@ class Planner {
       ...(label === undefined ? {} : { label }),
       ...(op.color === undefined ? {} : { color: op.color })
     }
-    this.layout.addNode(frame, container.id, index)
+    this.layout.addNode(frame, container.id, index ?? freeSpots([id], position)[0][1])
     this.touch(id, container.id)
     this.register(op.key, id)
     this.created.push({
@@ -194,63 +199,107 @@ class Planner {
   }
 
   private put(op: Extract<EditOp, { op: 'put' }>): string | undefined {
-    const container = this.container(op.in)
+    const container = this.container(op.in, op.position)
     if ('error' in container) return container.error
+    // 入れる今あるもの（並び方を決めるとき、入れ物の中身として数えない）
+    const moving: string[] = []
+    for (const item of op.items) {
+      if (typeof item !== 'string') continue
+      const found = this.resolveNode(item)
+      if (typeof found === 'object') return found.error
+      moving.push(found)
+    }
+    const position = this.arrange(container.id, op.position, moving)
+    if (typeof position === 'string') return position
+    if (this.layout.flowOf(container.id) === 'free') {
+      return this.putFree(op.items, container.id, position)
+    }
     let previous: string | undefined
     for (const item of op.items) {
-      let id: string
-      let card: Card | undefined
-      if (typeof item === 'string') {
-        const found = this.resolveNode(item)
-        if (typeof found === 'object') return found.error
-        id = found
-        const node = this.layout.node(id)!
-        if (node.type === 'group') {
-          if (id === container.id || this.layout.descendants(id).includes(container.id ?? '')) {
-            return `${describe(node)}を、その枠自身かその中には入れられません`
-          }
-          this.movedFrames.add(id)
-        }
-        this.touch(this.layout.parentOf(id))
-        this.layout.detach(id)
-        this.counts.moved++
-      } else {
-        const measured = this.options.heightOf(item.text, NEW_CARD_WIDTH)
-        if (measured === undefined) return `カードの高さを測れていません：${firstLine(item.text)}`
-        const height = clampHeight(measured, MAX_CARD_HEIGHT)
-        const keyError = this.checkKey(item.key)
-        if (keyError !== undefined) return keyError
-        id = this.createdId()
-        card = {
-          id,
-          type: 'text',
-          text: item.text,
-          x: 0,
-          y: 0,
-          width: NEW_CARD_WIDTH,
-          height,
-          ...(item.color === undefined ? {} : { color: item.color })
-        }
-        this.register(item.key, id)
-        this.created.push({
-          id,
-          kind: 'card',
-          ...(item.key === undefined ? {} : { key: item.key }),
-          name: firstLine(item.text)
-        })
-      }
+      const taken = this.take(item, container.id)
+      if (typeof taken === 'string') return taken
       const index =
         previous === undefined
-          ? this.indexFor(container.id, op.position)
+          ? this.indexFor(container.id, position)
           : this.layout.children(container.id).indexOf(previous) + 1
       if (typeof index === 'string') return index
-      if (card === undefined) this.layout.insert(id, container.id, index)
-      else this.layout.addNode(card, container.id, index)
-      for (const each of [id, ...this.layout.descendants(id)]) this.direct.add(each)
-      this.touch(id, container.id)
-      previous = id
+      this.place(taken, container.id, index)
+      previous = taken.id
     }
     return undefined
+  }
+
+  /** 自由な置き方の入れ物に入れる。入れるものを先にすべて抜くか作るかしてから、書いた順に並ぶように置く */
+  private putFree(
+    items: readonly PutItem[],
+    container: ContainerId,
+    position: Position
+  ): string | undefined {
+    const taken: Taken[] = []
+    for (const item of items) {
+      const each = this.take(item, container)
+      if (typeof each === 'string') return each
+      taken.push(each)
+    }
+    const byId = new Map(taken.map((each) => [each.id, each]))
+    for (const [id, spot] of freeSpots(
+      taken.map((each) => each.id),
+      position
+    )) {
+      this.place(byId.get(id)!, container, spot)
+    }
+    return undefined
+  }
+
+  /** 入れるものを用意する：今あるものなら入っている所から抜き、新しいカードなら作る（まだどこにも入れない） */
+  private take(item: PutItem, container: ContainerId): Taken | string {
+    if (typeof item === 'string') {
+      const found = this.resolveNode(item)
+      if (typeof found === 'object') return found.error
+      const node = this.layout.node(found)!
+      if (node.type === 'group') {
+        if (found === container || this.layout.descendants(found).includes(container ?? '')) {
+          return `${describe(node)}を、その枠自身かその中には入れられません`
+        }
+        this.movedFrames.add(found)
+      }
+      this.touch(this.layout.parentOf(found))
+      this.layout.detach(found)
+      this.counts.moved++
+      return { id: found }
+    }
+    const measured = this.options.heightOf(item.text, NEW_CARD_WIDTH)
+    if (measured === undefined) return `カードの高さを測れていません：${firstLine(item.text)}`
+    const height = clampHeight(measured, MAX_CARD_HEIGHT)
+    const keyError = this.checkKey(item.key)
+    if (keyError !== undefined) return keyError
+    const id = this.createdId()
+    const card: Card = {
+      id,
+      type: 'text',
+      text: item.text,
+      x: 0,
+      y: 0,
+      width: NEW_CARD_WIDTH,
+      height,
+      ...(item.color === undefined ? {} : { color: item.color })
+    }
+    this.register(item.key, id)
+    this.created.push({
+      id,
+      kind: 'card',
+      ...(item.key === undefined ? {} : { key: item.key }),
+      name: firstLine(item.text)
+    })
+    return { id, card }
+  }
+
+  /** 用意したものを、入れ物の where（並びなら何番目か、自由な置き方なら置く所）に入れる */
+  private place(taken: Taken, container: ContainerId, where: number | FreeSpot): void {
+    if (taken.card === undefined) this.layout.insert(taken.id, container, where)
+    else this.layout.addNode(taken.card, container, where)
+    for (const each of [taken.id, ...this.layout.descendants(taken.id)]) this.direct.add(each)
+    this.touch(taken.id, container)
   }
 
   private remove(op: Extract<EditOp, { op: 'delete' }>): string | undefined {
@@ -385,9 +434,17 @@ class Planner {
     return undefined
   }
 
-  /** 入れ物（枠の名前か id。なければ盤面の一番上） */
-  private container(ref: string | undefined): { id: ContainerId } | { error: string } {
-    if (ref === undefined) return { id: undefined }
+  /** 入れ物：in に書いた枠（名前か id）。in を省いて相手を書いたら、相手の入っている所。どちらもなければ盤面の一番上 */
+  private container(
+    ref: string | undefined,
+    position: Position
+  ): { id: ContainerId } | { error: string } {
+    if (ref === undefined) {
+      if ('at' in position) return { id: undefined }
+      const other = this.resolveNode(position.ref)
+      if (typeof other === 'object') return other
+      return { id: this.layout.parentOf(other) }
+    }
     const found = this.resolveNode(ref)
     if (typeof found === 'object') return found
     const node = this.layout.node(found)!
@@ -395,20 +452,62 @@ class Planner {
     return { id: found }
   }
 
-  /** 入れ物の中の、入れる位置（並びの何番目か） */
+  /** 位置を、入れ物の並び方に合わせて読み替える。並び（縦 1 列・横 1 行）なら at・after・before に、
+   * 自由な置き方なら at か上下左右にする。並びの向きに合わない上下左右なら、入れ物の中身が相手だけのときは
+   * その向きの並びに、ほかにもあるときは自由な置き方に変える。moving は入れ直すもの（中身として数えない） */
+  private arrange(
+    container: ContainerId,
+    position: Position,
+    moving: readonly string[]
+  ): Position | string {
+    if ('at' in position) return position
+    const ref = this.resolveNode(position.ref)
+    if (typeof ref === 'object') return ref.error
+    const refName = describe(this.layout.node(ref)!)
+    if (moving.includes(ref)) return `${refName}は入れるものなので、位置の相手にはできません`
+    if (this.layout.parentOf(ref) !== container) {
+      return `${refName}は${this.placeName(container)}にじかに入っていません`
+    }
+    const flow = this.layout.flowOf(container)
+    const { side } = position
+    if (side === 'after' || side === 'before') {
+      if (flow !== 'free') return { side, ref }
+      return `${this.placeName(container)}は自由な置き方なので、after・before は使えません。above・below・leftOf・rightOf か at を使ってください`
+    }
+    if (flow === 'free') return { side, ref }
+    const vertical = side === 'above' || side === 'below'
+    const inOrder: Position = {
+      side: side === 'above' || side === 'leftOf' ? 'before' : 'after',
+      ref
+    }
+    if (vertical === (flow === 'column')) return inOrder
+    const others = this.layout.children(container).filter((each) => !moving.includes(each))
+    if (others.length === 1) {
+      this.layout.setFlow(container, vertical ? 'column' : 'row')
+      return inOrder
+    }
+    this.layout.setFlow(container, 'free')
+    return { side, ref }
+  }
+
+  /** 並び（縦 1 列・横 1 行）の入れ物の中の、入れる位置（並びの何番目か） */
   private indexFor(container: ContainerId, position: Position): number | string {
     const list = this.layout.children(container)
     if ('at' in position) return position.at === 'start' ? 0 : list.length
-    const ref = 'after' in position ? position.after : position.before
-    const found = this.resolveNode(ref)
+    const found = this.resolveNode(position.ref)
     if (typeof found === 'object') return found.error
     const index = list.indexOf(found)
     if (index < 0) {
-      const place =
-        container === undefined ? '盤面の一番上' : describe(this.layout.node(container)!)
-      return `${describe(this.layout.node(found)!)}は${place}にじかに入っていません`
+      return `${describe(this.layout.node(found)!)}は${this.placeName(container)}にじかに入っていません`
     }
-    return 'after' in position ? index + 1 : index
+    return position.side === 'after' || position.side === 'below' || position.side === 'rightOf'
+      ? index + 1
+      : index
+  }
+
+  /** 入れ物を、わけの文に出す名前にする */
+  private placeName(container: ContainerId): string {
+    return container === undefined ? '盤面の一番上' : describe(this.layout.node(container)!)
   }
 
   /** ノードを、仮の名前・id・枠の名前の順で探す */
@@ -572,6 +671,35 @@ class Planner {
       touched: new Set([...this.touched].filter((id) => this.layout.node(id) !== undefined))
     }
   }
+}
+
+/** 入れるもの：今あるものの id か、新しく作ったカード（まだどこにも入れていない） */
+interface Taken {
+  id: string
+  card?: Card
+}
+
+/** 自由な置き方の入れ物に ids を入れるときの、置く順と置く所。書いた順に、at・above・below なら上から下へ、
+ * leftOf・rightOf なら左から右へ並ぶようにする（上か左に置くときは、最後のものから順に、相手の手前へ置いていく） */
+function freeSpots(ids: readonly string[], position: Position): [string, FreeSpot][] {
+  if ('at' in position && position.at === 'end') return ids.map((id) => [id, { side: 'end' }])
+  const reversed = [...ids].reverse()
+  if ('at' in position) {
+    return reversed.map((id, index) => [
+      id,
+      index === 0 ? { side: 'top' } : { side: 'above', ref: reversed[index - 1] }
+    ])
+  }
+  const side = position.side
+  if (side === 'after' || side === 'before')
+    throw new Error('自由な置き方の所では after・before を使わない')
+  if (side === 'below' || side === 'rightOf') {
+    return ids.map((id, index) => [id, { side, ref: index === 0 ? position.ref : ids[index - 1] }])
+  }
+  return reversed.map((id, index) => [
+    id,
+    { side, ref: index === 0 ? position.ref : reversed[index - 1] }
+  ])
 }
 
 /** 測った中身の高さを、下限と max の間に収めて整数にする */

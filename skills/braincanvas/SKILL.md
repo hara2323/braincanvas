@@ -66,7 +66,7 @@ This makes a frame "Open questions" inside the frame "Design", puts a new card a
 
 | op | Fields (`?` = optional) | What it does |
 |---|---|---|
-| `frame` | `label?`, `in?`, position?, `color?`, `key?` | Creates an empty frame inside the frame `in` (omit `in` for the top level of the board) |
+| `frame` | `label?`, `in?`, position?, `color?`, `key?` | Creates an empty frame inside the frame `in` (without `in`: where the position's `<ref>` is, or the top level of the board) |
 | `put` | `in?`, `items`, position? | Puts `items` into `in`, in the given order. A string moves an existing card or frame there (a frame moves with its contents). An object `{"text": ..., "color"?: ..., "key"?: ...}` creates a card |
 | `delete` | `id`, `was?`, `contents?` | Deletes a card (`was` is required), a line or a frame. Deleting a frame keeps its contents where they are; `"contents": true` deletes them too. Lines attached to deleted nodes are deleted with them |
 | `text` | `id`, `was`, `text` | Replaces the text of a card. The card's height follows the new text |
@@ -74,16 +74,32 @@ This makes a frame "Open questions" inside the frame "Design", puts a new card a
 | `rename` | `id`, `label` | Renames a frame. `""` removes the name |
 | `line` | `from`, `to`, `label?`, `arrow?`, `color?`, `key?` | Adds a line. `arrow` is `"to"` (default), `"from"`, `"both"` or `"none"` |
 
-- **Position**: `"at": "start"`, `"at": "end"` (the default), `"after": <ref>` or `"before": <ref>`. The thing named by `after` or `before` must be directly inside `in`.
-- **Referring to things** (`id`, `in`, `after`, `before`, `from`, `to` and strings in `items`): an id from the outline, a `key` given earlier in the same batch, or the name of a frame when no other frame has that name. Refer to cards by id or key. A `key` is a temporary name that lives only inside the batch; the output tells you the id it got.
+- **Position** (one of these; the default is `"at": "end"`):
+  - `"at": "start"` or `"at": "end"`: first or last. In a free-form frame and at the top level, that means above or below everything.
+  - `"above"`, `"below"`, `"leftOf"` or `"rightOf": <ref>`: next to `<ref>`. Use these whenever the user says where something goes (上の方に, X の右に, Y の下に).
+  - `"after"` or `"before": <ref>`: right after or before `<ref>` in a column or row. Refused in a free-form frame and at a free-form top level, where "after" could mean right or below.
+  - `<ref>` must be directly inside `in`. If you leave out `in`, the frame (or top level) that holds `<ref>` is used.
+- **Referring to things** (`id`, `in`, the position's `<ref>`, `from`, `to` and strings in `items`): an id from the outline, a `key` given earlier in the same batch, or the name of a frame when no other frame has that name. Refer to cards by id or key. A `key` is a temporary name that lives only inside the batch; the output tells you the id it got.
 - **`was`**: the card's first line as the outline shows it. If it does not match, the card changed after you read it (the user may be editing it), and nothing is written. Read the outline again.
 
-You never give coordinates. The command keeps each frame's arrangement:
+You never give coordinates. The command keeps each frame's arrangement (the outline shows it, and its first line shows the top level's: 一番上は ...):
 
-- In a column, things stack top to bottom in the order you give; in a row, left to right. Empty frames and new frames are columns.
-- In a free-form frame and at the top level of the board, what is there stays put and new things go below it. The position you give is ignored there.
+- In a column, things stack top to bottom in the order you give; in a row, left to right. Empty frames and new frames are columns. In a column, `above` and `below` mean `before` and `after`; in a row, `leftOf` and `rightOf` do.
+- `leftOf` or `rightOf` in a column (`above` or `below` in a row) turns it into a row (a column) when `<ref>` is the only thing in it, and into a free-form frame otherwise. Tell the user when a frame changes like this.
+- In a free-form frame and at the top level, what is there stays put, and a new or moved thing goes 40 away from its `<ref>`. If something sits between and leaves no room, the thing goes right after it, and `<ref>` and what lies beyond shift down or right. Inside a frame, nothing goes past the frame's margin. A frame placed above or left of something grows up or left as you fill it in the same batch, so the things below do not move.
+- Several items in one `put` keep the given order: top to bottom for `at`, `above` and `below`, left to right for `leftOf` and `rightOf`.
 - Only what comes after a change shifts, by the amount that grew or shrank, and frames grow and shrink to fit. Gaps and margins stay as they were.
 - A new card is 260 wide, and its height is measured from its content as the app draws it.
+
+For example, to put a new frame above everything on the board, and to move an existing card to the right of a frame:
+
+```sh
+braincanvas edit <board file> <<'EOF'
+{"op": "frame", "label": "Summary", "at": "start", "key": "sum"}
+{"op": "put", "in": "sum", "items": [{"text": "## Decided\nRetry three times"}]}
+{"op": "put", "items": ["e5f60718293a4b5c"], "rightOf": "Design"}
+EOF
+```
 
 The output says whether it wrote, how many things changed, the items it created (`<id>  <kind and name>  key: <key>`), the outline of each top-level frame you touched, and 点検: overlaps or nodes sticking out of a frame that this change created. Problems that existed before are only counted. If a new problem appears, look with `braincanvas shot` and tell the user.
 
@@ -105,6 +121,7 @@ braincanvas shot <board file> [--frame <frame name or id>] [--out <folder>]
   - when the user says they arranged, grouped or colored things, or asks whether you can see the board;
   - after you add many cards or move things, before you report, to check that the result is tidy and nothing overlaps;
   - when the user says the board looks messy or wrong.
+- If something is not where the user wants it, move it with `put` and a position (for example `"above": <ref>`), then take a picture again. Do not ask the user to drag it.
 - Pictures show neither ids nor exact text. Use the outline for anything you will change.
 
 ## Creating a board

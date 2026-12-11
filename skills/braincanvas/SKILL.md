@@ -11,6 +11,8 @@ BrainCanvas is a desktop canvas app that the user keeps open beside Claude Code.
 - `braincanvas edit <board file>`: change the board with a batch of operations. The command decides every coordinate.
 - `braincanvas shot <board file>`: see the board as pictures, drawn the way the app draws it.
 
+Each command prints its current usage with `--help` (for `edit`: every operation, field and position, with an example). This skill may be an older copy loaded at the start of a long conversation: if it and `--help` disagree, follow `--help`.
+
 Do not compute coordinates, and do not write scripts that rewrite the board. Edit the JSON yourself only when these commands are not available (see "Writing the JSON directly").
 
 If the board is open in the app, your change shows up at once, and what you added or changed glows amber for a few seconds.

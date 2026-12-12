@@ -57,7 +57,6 @@ describe('buildTree', () => {
       },
       'loose'
     ])
-    expect(tree.flow).toBe('row')
   })
 
   it('枠に半分かかっているだけのカードは、その枠に入れない', () => {

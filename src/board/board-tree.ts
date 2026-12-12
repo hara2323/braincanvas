@@ -27,10 +27,9 @@ export interface TreeCard {
 export type TreeNode = TreeFrame | TreeCard
 
 export interface BoardTree {
-  /** どの枠にも入っていないもの（並びの順） */
+  /** どの枠にも入っていないもの（並びの順）。並びの向きは持たない
+   * （盤面の一番上は、位置が並びに見えても自由な置き方として扱うため。人が並べた枠を、並びとみなして全部ずらさない） */
   items: TreeNode[]
-  /** 盤面の一番上の並びの向き */
-  flow: Flow
   /** 位置の書いていないノード（アプリが置くまで、どこにあるか分からない）。ファイルの並びの順 */
   unplaced: BoardNode[]
 }
@@ -73,7 +72,7 @@ export function buildTree(board: Board): BoardTree {
       : { node }
 
   const top = arrange(childrenOf.get(undefined) ?? [])
-  return { items: top.children, flow: top.flow, unplaced }
+  return { items: top.children, unplaced }
 }
 
 /** ノードの重なりの順（ファイルの並びの位置） */

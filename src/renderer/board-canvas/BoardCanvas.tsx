@@ -483,6 +483,8 @@ function BoardView({
       const restore = addedRestore.current.get(id)
       addedRestore.current.delete(id)
       if (justAdded && (text ?? '').trim() === '') {
+        // 消す前の盤面（足したカードも入っている）
+        const before = layoutBoard()
         setNodes((current) => current.filter((node) => node.id !== id))
         // 足したことも取り消しの記録に残さない
         const undo = history?.forgetLast(addedKey(id))
@@ -492,7 +494,14 @@ function BoardView({
           void undo.then((edits) => save(edits))
           return
         }
-        void save([{ type: 'remove-node', id }])
+        // 書いている間に外からの変更が記録に積まれ、足したことを取り消せないとき：値のある枠に足していたら、
+        // 消したときと同じく詰める（足す前の位置に戻すと、外からの変更で動いたものまで戻すため）
+        const changes = restore === undefined ? null : followRemove(before, [id])
+        if (changes !== null) showChanges(changes)
+        void save([
+          { type: 'remove-node', id },
+          ...(changes === null ? [] : geometryEdits(changes))
+        ])
         return
       }
       if (text === null) return
@@ -504,7 +513,7 @@ function BoardView({
       const undo = save([{ type: 'set-text', id, text }])
       if (!(justAdded && history?.mergeIntoLast(addedKey(id), undo))) history?.record(undo)
     },
-    [history, save, setNodes, showChanges]
+    [history, layoutBoard, save, setNodes, showChanges]
   )
   const cardEditing = useMemo(
     () => ({ editingId, finish: finishEditing }),

@@ -27,8 +27,8 @@ export type PutItem = string | NewCardSpec
 export type LineArrow = 'to' | 'from' | 'both' | 'none'
 
 /** 枠の並べ方の向き。column は縦 1 列、row は横 1 行、grid は格子（columns 個ずつ左から右へ並べて折り返す）、
- * free は自由な置き方（人の置き方を守る） */
-export type LayoutOpFlow = 'column' | 'row' | 'grid' | 'free'
+ * stacks は列ごとに積む（columns 本の列に分け、列ごとに上から積む）、free は自由な置き方（人の置き方を守る） */
+export type LayoutOpFlow = 'column' | 'row' | 'grid' | 'stacks' | 'free'
 
 export type EditOp =
   | {
@@ -89,6 +89,7 @@ export const LAYOUT_FLOWS: readonly string[] = [
   'column',
   'row',
   'grid',
+  'stacks',
   'free'
 ] satisfies LayoutOpFlow[]
 
@@ -207,8 +208,8 @@ function buildOp(name: EditOp['op'], read: FieldReader): EditOp {
           'flow が "free" のときは columns・gap・padding・stretch を書けません（自由な置き方は並べ直さないため）'
         )
       }
-      if (columns !== undefined && flow !== undefined && flow !== 'grid') {
-        read.fail('columns は flow が "grid"（格子）のときだけ書けます')
+      if (columns !== undefined && flow !== undefined && flow !== 'grid' && flow !== 'stacks') {
+        read.fail('columns は flow が "grid"（格子）か "stacks"（列ごとに積む）のときだけ書けます')
       }
       return {
         op: 'layout',

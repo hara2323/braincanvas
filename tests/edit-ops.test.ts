@@ -110,7 +110,8 @@ describe('readEditOps', () => {
         '{"op": "layout", "id": "f", "flow": "row", "gap": 20.4, "padding": 0, "stretch": true}\n' +
           '{"op": "layout", "id": "g"}\n' +
           '{"op": "layout", "id": "h", "flow": "free"}\n' +
-          '{"op": "layout", "id": "i", "flow": "grid", "columns": 3}'
+          '{"op": "layout", "id": "i", "flow": "grid", "columns": 3}\n' +
+          '{"op": "layout", "id": "j", "flow": "stacks", "columns": 2}'
       )
     ).toEqual({
       ok: true,
@@ -118,7 +119,8 @@ describe('readEditOps', () => {
         { op: 'layout', id: 'f', flow: 'row', gap: 20, padding: 0, stretch: true },
         { op: 'layout', id: 'g' },
         { op: 'layout', id: 'h', flow: 'free' },
-        { op: 'layout', id: 'i', flow: 'grid', columns: 3 }
+        { op: 'layout', id: 'i', flow: 'grid', columns: 3 },
+        { op: 'layout', id: 'j', flow: 'stacks', columns: 2 }
       ]
     })
   })
@@ -164,13 +166,13 @@ describe('readEditOps', () => {
       return result.ok ? undefined : result.error
     }
     expect(error('{"op": "layout", "id": "f", "flow": "table"}')).toBe(
-      '1 番目の操作：flow は "column"・"row"・"grid"・"free" のどれかにしてください'
+      '1 番目の操作：flow は "column"・"row"・"grid"・"stacks"・"free" のどれかにしてください'
     )
     expect(error('{"op": "layout", "id": "f", "flow": "grid", "columns": 0}')).toBe(
       '1 番目の操作：columns は 1 以上の整数にしてください'
     )
     expect(error('{"op": "layout", "id": "f", "flow": "row", "columns": 2}')).toBe(
-      '1 番目の操作：columns は flow が "grid"（格子）のときだけ書けます'
+      '1 番目の操作：columns は flow が "grid"（格子）か "stacks"（列ごとに積む）のときだけ書けます'
     )
     expect(error('{"op": "layout", "id": "f", "gap": -1}')).toBe(
       '1 番目の操作：gap は 0 以上の数にしてください'

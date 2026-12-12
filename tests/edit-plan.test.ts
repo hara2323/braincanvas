@@ -636,7 +636,7 @@ describe('planEdits：layout（並べ方の値を変える）', () => {
     // 縦にも横にも範囲が重なるので、自由な置き方
     const nodes = [frame('s', 0, 0, 700, 400, '自由'), card('a', 300, 40), card('b', 60, 100)]
     expect(failure(nodes, '{"op": "layout", "id": "自由"}')).toBe(
-      '1 番目の操作（layout）：枠「自由」（s）は自由な置き方なので、flow（"column"・"row"・"grid"）を書いてください'
+      '1 番目の操作（layout）：枠「自由」（s）は自由な置き方なので、flow（"column"・"row"・"grid"・"stacks"）を書いてください'
     )
     expect(failure(nodes, '{"op": "layout", "id": "a", "flow": "row"}')).toBe(
       '1 番目の操作（layout）：カード a（## a）は枠ではありません'
@@ -880,7 +880,7 @@ describe('planEdits：格子', () => {
     expect(layoutOf(board, 'f')).toEqual({ ...grid, columns: 3 })
     expect(box(board, 'c')).toEqual([640, 40, 260, 80])
     expect(failure(nodes(column), '{"op": "layout", "id": "F", "columns": 2}')).toBe(
-      '1 番目の操作（layout）：枠「F」（f）は格子ではないので、columns は書けません（格子にするときは "flow": "grid" も書いてください）'
+      '1 番目の操作（layout）：枠「F」（f）は格子でも列ごとに積むでもないので、columns は書けません（格子にするときは "flow": "grid"、列ごとに積むときは "flow": "stacks" も書いてください）'
     )
     expect(failure(nodes(column), '{"op": "layout", "id": "F", "flow": "grid"}')).toBe(
       '1 番目の操作（layout）：枠「F」（f）を格子にするときは、列の数（columns）を書いてください'
@@ -908,6 +908,108 @@ describe('planEdits：格子', () => {
     )
     expect(failure(nodes(grid), '{"op": "align", "items": ["a", "c"], "to": "right"}')).toBe(
       '1 番目の操作（align）：枠「F」（f）は格子なので、align は使えません。align は自由な置き方の所で使います（並びをそろえるときは layout）'
+    )
+  })
+})
+
+describe('planEdits：列ごとに積む', () => {
+  const laid = (node: Frame, layout: FrameLayout): Frame => ({ ...node, layout })
+  const box = (board: Board, id: string): number[] => {
+    const node = board.nodes.find((each) => each.id === id)!
+    return [node.x, node.y, node.width, node.height]
+  }
+  const layoutOf = (board: Board, id: string): FrameLayout | undefined => {
+    const node = board.nodes.find((each) => each.id === id)
+    return node?.type === 'group' ? node.layout : undefined
+  }
+  const stacks = (columns: number): FrameLayout => ({
+    flow: 'stacks',
+    columns,
+    gap: 40,
+    padding: 40
+  })
+  // 列ごとに積む枠 F：左の列に a・b、右の列に c（カードの高さ 80）
+  const nodes = (): BoardNode[] => [
+    laid(frame('f', 0, 0, 640, 400, 'F'), stacks(2)),
+    card('a', 40, 40),
+    card('b', 40, 160),
+    card('c', 340, 40)
+  ]
+  const put = (where: string, items = '[{"text": "## n"}]'): string =>
+    `{"op": "put", "items": ${items}, ${where}}`
+
+  it('layout で縦 1 列から列ごとに積むにすると、何も動かさず右に空の列を足し、outline に列を出す', () => {
+    const { board } = run(
+      [
+        laid(frame('f', 0, 0, 340, 400, 'F'), { flow: 'column', gap: 40, padding: 40 }),
+        card('a', 40, 40),
+        card('b', 40, 160),
+        card('c', 40, 280)
+      ],
+      '{"op": "layout", "id": "F", "flow": "stacks", "columns": 2}'
+    )
+    expect(layoutOf(board, 'f')).toEqual(stacks(2))
+    expect(box(board, 'c')).toEqual([40, 280, 260, 80])
+    expect(box(board, 'f')).toEqual([0, 0, 640, 400])
+    expect(outline(board)).toContain('  1 列目（3）')
+    expect(outline(board)).toContain('  2 列目（空）')
+  })
+
+  it('above・below・before・after は、相手と同じ列の上・下に入れる', () => {
+    const below = run(nodes(), put('"below": "a"'))
+    expect(box(below.board, 'new1')).toEqual([40, 160, 260, 60])
+    expect(box(below.board, 'b')).toEqual([40, 260, 260, 80])
+    expect(box(below.board, 'c')).toEqual([340, 40, 260, 80])
+    const before = run(nodes(), put('"before": "c"'))
+    expect(box(before.board, 'new1')).toEqual([340, 40, 260, 60])
+    expect(box(before.board, 'c')).toEqual([340, 140, 260, 80])
+  })
+
+  it('leftOf・rightOf は隣の列の、相手と同じくらいの高さに入れる。2 つ目からは前のものの下', () => {
+    const right = run(nodes(), put('"rightOf": "b"'))
+    expect(box(right.board, 'new1')).toEqual([340, 160, 260, 60])
+    const two = run(nodes(), put('"rightOf": "a"', '[{"text": "## n"}, {"text": "## m"}]'))
+    expect(box(two.board, 'new1')).toEqual([340, 40, 260, 60])
+    expect(box(two.board, 'new2')).toEqual([340, 140, 260, 60])
+    expect(box(two.board, 'c')).toEqual([340, 240, 260, 80])
+  })
+
+  it('隣に列がなければ新しい列を作り、列の数を 1 つ増やす', () => {
+    const right = run(nodes(), put('"rightOf": "c"'))
+    expect(layoutOf(right.board, 'f')).toEqual(stacks(3))
+    expect(box(right.board, 'new1')).toEqual([640, 40, 260, 60])
+    const left = run(nodes(), put('"leftOf": "a"'))
+    expect(layoutOf(left.board, 'f')).toEqual(stacks(3))
+    expect(box(left.board, 'new1')).toEqual([40, 40, 260, 60])
+    expect(box(left.board, 'a')).toEqual([340, 40, 260, 80])
+    expect(box(left.board, 'c')).toEqual([640, 40, 260, 80])
+  })
+
+  it('位置を書かなければ、空でない一番右の列の下に入れる', () => {
+    const { board } = run(nodes(), '{"op": "put", "in": "F", "items": [{"text": "## n"}]}')
+    expect(box(board, 'new1')).toEqual([340, 160, 260, 60])
+  })
+
+  it('今あるものを別の列へ移せる。列が空になれば右の列が詰まり、空の列は右の端に残る', () => {
+    const moved = run(nodes(), put('"below": "c"', '["b"]'))
+    expect(box(moved.board, 'b')).toEqual([340, 160, 260, 80])
+    const emptied = run(nodes(), put('"below": "b"', '["c"]'))
+    expect(box(emptied.board, 'c')).toEqual([40, 280, 260, 80])
+    expect(box(emptied.board, 'f')).toEqual([0, 0, 640, 400])
+    expect(outline(emptied.board)).toContain('  2 列目（空）')
+  })
+
+  it('列ごとに積む枠の中で揃えるのは止める。列の数なしで列ごとに積むにするのも止める', () => {
+    expect(failure(nodes(), '{"op": "align", "items": ["a", "b"], "to": "right"}')).toBe(
+      '1 番目の操作（align）：枠「F」（f）は列ごとに積む並べ方なので、align は使えません。align は自由な置き方の所で使います（並びをそろえるときは layout）'
+    )
+    expect(
+      failure(
+        [laid(frame('f', 0, 0, 340, 200, 'F'), { flow: 'column', gap: 40, padding: 40 })],
+        '{"op": "layout", "id": "F", "flow": "stacks"}'
+      )
+    ).toBe(
+      '1 番目の操作（layout）：枠「F」（f）を列ごとに積む並べ方にするときは、列の数（columns）を書いてください'
     )
   })
 })

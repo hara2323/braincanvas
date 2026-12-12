@@ -8,6 +8,7 @@ import { alignNodes } from './align-nodes'
 import { boxesOverlap, createId, sameJson, type BoardEdit, type Geometry } from './board-edit'
 import {
   DEFAULT_LAYOUT_SPACING,
+  hasColumns,
   layoutColumns,
   type Board,
   type BoardNode,
@@ -23,7 +24,8 @@ import {
   FlowLayout,
   MIN_FRAME_WIDTH,
   type ContainerId,
-  type FreeSpot
+  type FreeSpot,
+  type StackSpot
 } from './flow-layout'
 
 /** 新しいカードの幅（アプリで足すときと同じ） */
@@ -215,7 +217,7 @@ class Planner {
     const index =
       this.layout.flowOf(container.id) === 'free'
         ? undefined
-        : this.indexFor(container.id, position)
+        : this.whereFor(container.id, position)
     if (typeof index === 'string') return index
     const keyError = this.checkKey(op.key)
     if (keyError !== undefined) return keyError
@@ -267,8 +269,8 @@ class Planner {
       if (typeof taken === 'string') return taken
       const index =
         previous === undefined
-          ? this.indexFor(container.id, position)
-          : this.layout.children(container.id).indexOf(previous) + 1
+          ? this.whereFor(container.id, position)
+          : this.nextAfter(container.id, previous)
       if (typeof index === 'string') return index
       this.place(taken, container.id, index)
       previous = taken.id
@@ -342,8 +344,8 @@ class Planner {
     return { id, card }
   }
 
-  /** 用意したものを、入れ物の where（並びなら何番目か、自由な置き方なら置く所）に入れる */
-  private place(taken: Taken, container: ContainerId, where: number | FreeSpot): void {
+  /** 用意したものを、入れ物の where（並びなら何番目か、列ごとに積むなら列と番号、自由な置き方なら置く所）に入れる */
+  private place(taken: Taken, container: ContainerId, where: number | FreeSpot | StackSpot): void {
     if (taken.card === undefined) this.layout.insert(taken.id, container, where)
     else this.layout.addNode(taken.card, container, where)
     for (const each of [taken.id, ...this.layout.descendants(taken.id)]) this.direct.add(each)
@@ -468,17 +470,17 @@ class Planner {
       const current = this.layout.flowLayoutOf(found)
       const flow = op.flow ?? current?.flow ?? this.layout.flowOf(found)
       if (flow === 'free' || flow === 'empty') {
-        return `${describe(node)}は自由な置き方なので、flow（"column"・"row"・"grid"）を書いてください`
+        return `${describe(node)}は自由な置き方なので、flow（"column"・"row"・"grid"・"stacks"）を書いてください`
       }
-      if (op.columns !== undefined && flow !== 'grid') {
-        return `${describe(node)}は格子ではないので、columns は書けません（格子にするときは "flow": "grid" も書いてください）`
+      if (op.columns !== undefined && !hasColumns(flow)) {
+        return `${describe(node)}は格子でも列ごとに積むでもないので、columns は書けません（格子にするときは "flow": "grid"、列ごとに積むときは "flow": "stacks" も書いてください）`
       }
-      const columns =
-        flow !== 'grid'
-          ? undefined
-          : (op.columns ?? (current?.flow === 'grid' ? layoutColumns(current) : undefined))
-      if (flow === 'grid' && columns === undefined) {
-        return `${describe(node)}を格子にするときは、列の数（columns）を書いてください`
+      const columns = !hasColumns(flow)
+        ? undefined
+        : (op.columns ?? (current?.flow === flow ? layoutColumns(current) : undefined))
+      if (hasColumns(flow) && columns === undefined) {
+        const flowName = flow === 'grid' ? '格子' : '列ごとに積む並べ方'
+        return `${describe(node)}を${flowName}にするときは、列の数（columns）を書いてください`
       }
       // 枠の大きさが変わると、入っている枠の中身が変わる。文を変えたときと同じく、今の並びから値を付けておく
       this.layout.adopt(this.layout.parentOf(found))
@@ -576,7 +578,13 @@ class Planner {
     }
     const flow = this.layout.flowOf(container)
     if (flow !== 'free') {
-      const flowName = flow === 'row' ? '横 1 行' : flow === 'grid' ? '格子' : '縦 1 列'
+      const flowName = {
+        column: '縦 1 列',
+        row: '横 1 行',
+        grid: '格子',
+        stacks: '列ごとに積む並べ方',
+        empty: '空'
+      }[flow]
       return `${this.placeName(container)}は${flowName}なので、align は使えません。align は自由な置き方の所で使います（並びをそろえるときは layout）`
     }
     const moved = alignNodes(
@@ -660,7 +668,8 @@ class Planner {
 
   /** 位置を、入れ物の並び方に合わせて読み替える。並び（縦 1 列・横 1 行）なら at・after・before に、
    * 自由な置き方なら at か上下左右にする。並びの向きに合わない上下左右なら、入れ物の中身が相手だけのときは
-   * その向きの並びに、ほかにもあるときは自由な置き方に変える。moving は入れ直すもの（中身として数えない） */
+   * その向きの並びに、ほかにもあるときは自由な置き方に変える。列ごとに積むなら、どの位置もそのまま（spotFor で読む）。
+   * moving は入れ直すもの（中身として数えない） */
   private arrange(
     container: ContainerId,
     position: Position,
@@ -680,7 +689,7 @@ class Planner {
       if (flow !== 'free') return { side, ref }
       return `${this.placeName(container)}は自由な置き方なので、after・before は使えません。above・below・leftOf・rightOf か at を使ってください`
     }
-    if (flow === 'free') return { side, ref }
+    if (flow === 'free' || flow === 'stacks') return { side, ref }
     const vertical = side === 'above' || side === 'below'
     const inOrder: Position = {
       side: side === 'above' || side === 'leftOf' ? 'before' : 'after',
@@ -705,6 +714,56 @@ class Planner {
     }
     this.layout.setFlow(container, 'free')
     return { side, ref }
+  }
+
+  /** 並びの入れ物の中の、入れる所。列ごとに積む枠なら列と番号（spotFor）、ほかは並びの何番目か（indexFor） */
+  private whereFor(container: ContainerId, position: Position): number | StackSpot | string {
+    if (container !== undefined && this.layout.flowLayoutOf(container)?.flow === 'stacks') {
+      return this.spotFor(container, position)
+    }
+    return this.indexFor(container, position)
+  }
+
+  /** 並びの入れ物で、previous のすぐ後に入れる所（列ごとに積む枠なら、同じ列の下） */
+  private nextAfter(container: ContainerId, previous: string): number | StackSpot {
+    const place = this.layout.stackPlace(previous)
+    if (place !== undefined) return { column: place.column, index: place.index + 1 }
+    return this.layout.children(container).indexOf(previous) + 1
+  }
+
+  /** 列ごとに積む枠の中の、入れる所。above・before は相手と同じ列の相手の上、below・after は下。
+   * leftOf・rightOf は隣の列の、相手と同じくらいの高さ（真ん中が相手の真ん中より上にあるものの後ろ）。
+   * 隣に空でない列がなければ新しい列を作る（空の列がなければ、列の数を 1 つ増やす）。
+   * 先頭・末尾は並びの順の先頭・末尾（末尾は空でない一番右の列の下） */
+  private spotFor(container: string, position: Position): number | StackSpot | string {
+    if ('at' in position) {
+      return position.at === 'start' ? 0 : this.layout.children(container).length
+    }
+    const found = this.resolveNode(position.ref)
+    if (typeof found === 'object') return found.error
+    const place = this.layout.stackPlace(found)
+    if (place === undefined || this.layout.parentOf(found) !== container) {
+      return `${describe(this.layout.node(found)!)}は${this.placeName(container)}にじかに入っていません`
+    }
+    const { side } = position
+    if (side === 'above' || side === 'before') return place
+    if (side === 'below' || side === 'after')
+      return { column: place.column, index: place.index + 1 }
+    const filled = this.layout.stackColumns(container).filter((ids) => ids.length > 0)
+    const target = side === 'leftOf' ? place.column - 1 : place.column + 1
+    if (target < 0 || target >= filled.length) {
+      const layout = this.layout.flowLayoutOf(container)!
+      if (filled.length >= layoutColumns(layout)) {
+        this.layout.applyLayout(container, { ...layout, columns: layoutColumns(layout) + 1 })
+      }
+      return { column: Math.max(target, 0), index: 0, fresh: true }
+    }
+    const middle = (id: string): number => {
+      const node = this.layout.node(id)!
+      return node.y + node.height / 2
+    }
+    const index = filled[target].filter((id) => middle(id) < middle(found)).length
+    return { column: target, index }
   }
 
   /** 並び（縦 1 列・横 1 行）の入れ物の中の、入れる位置（並びの何番目か） */

@@ -775,6 +775,18 @@ export class FlowLayout {
     return withColumnCount(filled, columns)
   }
 
+  /** 列ごとに積む枠にじかに入っている id の、列（空でない列を左から数える）と列の中の番号。ほかなら undefined */
+  stackPlace(id: string): { column: number; index: number } | undefined {
+    const container = this.parents.get(id)
+    if (container === undefined || this.flowLayoutOf(container)?.flow !== 'stacks') return undefined
+    const filled = this.stackColumns(container).filter((ids) => ids.length > 0)
+    for (const [column, ids] of filled.entries()) {
+      const index = ids.indexOf(id)
+      if (index >= 0) return { column, index }
+    }
+    return undefined
+  }
+
   /** 枠の中身を、空でない列に分けたもの。列ごとに積む枠なら覚えている列、ほかの枠なら今の位置で分けた列
    * （列の数で丸めない） */
   private filledStackColumns(frameId: string): string[][] {

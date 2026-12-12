@@ -14,7 +14,8 @@ const board: Board = {
       y: 0,
       width: 400,
       height: 300,
-      color: '4'
+      color: '4',
+      layout: { flow: 'row', gap: 20, padding: 40 }
     },
     { id: 'a', type: 'text', text: 'A', x: 20, y: 40, width: 100, height: 60, color: '1' },
     { id: 'b', type: 'text', text: 'B', x: 200, y: 40, width: 100, height: 60 },
@@ -107,7 +108,7 @@ describe('placeCopy', () => {
 })
 
 describe('pasteEdits', () => {
-  it('ファイルに書くと、枠は最後の枠のすぐ後、カードは末尾に入り、読み直すと貼ったものと同じになる', () => {
+  it('ファイルに書くと、枠は最後の枠のすぐ後、カードは末尾に入り、読み直すと貼ったもの（枠の並べ方も）と同じになる', () => {
     const source = JSON.stringify({
       nodes: [
         { id: 'g', type: 'group', x: 0, y: 0, width: 10, height: 10 },

@@ -1,5 +1,5 @@
 import { useContext, useEffect, useRef } from 'react'
-import type { MissingGeometry } from '../../board/board-model'
+import type { FrameLayout, MissingGeometry } from '../../board/board-model'
 import { NodeResizer, type Node, type NodeProps } from '@xyflow/react'
 import SideHandles from './SideHandles'
 import { toCssColor, toTint } from './canvas-color'
@@ -9,7 +9,14 @@ import { SaveGeometryContext } from './geometry-save'
 /** 枠。color は盤面の色（プリセットか "#RRGGBB"）。missing と frame はカードと同じ
  * （枠の中に枠を入れるのはまだ扱わないので、枠の frame はアプリが消すだけ） */
 export type FrameFlowNode = Node<
-  { label?: string; color?: string; missing?: MissingGeometry; frame?: string },
+  {
+    label?: string
+    color?: string
+    missing?: MissingGeometry
+    frame?: string
+    // 並べ方（今は出さずに持つだけ。コピーで写すため）
+    layout?: FrameLayout
+  },
   'frame'
 >
 

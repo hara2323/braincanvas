@@ -87,6 +87,46 @@ describe('parseBoard', () => {
   })
 })
 
+describe('parseBoard の枠の並べ方（layout）', () => {
+  const layoutsOf = (nodes: unknown[]): unknown[] =>
+    parseBoard(JSON.stringify({ nodes })).nodes.map((node) =>
+      node.type === 'group' ? node.layout : 'カード'
+    )
+
+  it('flow・gap・padding を読み、gap・padding を省いたら 40、数は整数に丸める', () => {
+    expect(
+      layoutsOf([
+        { id: 'a', type: 'group', layout: { flow: 'column', gap: 20, padding: 40 } },
+        { id: 'b', type: 'group', layout: { flow: 'row' } },
+        { id: 'c', type: 'group', layout: { flow: 'column', gap: 12.6, padding: 0, extra: 1 } },
+        { id: 'd', type: 'group' }
+      ])
+    ).toEqual([
+      { flow: 'column', gap: 20, padding: 40 },
+      { flow: 'row', gap: 40, padding: 40 },
+      { flow: 'column', gap: 13, padding: 0 },
+      undefined
+    ])
+  })
+
+  it('読めない値（flow がない・知らない向き・負の数・数でない）は持たない。カードの layout は読まない', () => {
+    expect(
+      layoutsOf([
+        { id: 'a', type: 'group', layout: { gap: 20 } },
+        { id: 'b', type: 'group', layout: { flow: 'grid' } },
+        { id: 'c', type: 'group', layout: { flow: 'row', gap: -1 } },
+        { id: 'd', type: 'group', layout: { flow: 'row', padding: '40' } },
+        { id: 'e', type: 'group', layout: 'column' },
+        { id: 'f', type: 'text', text: 'F', layout: { flow: 'row' } }
+      ])
+    ).toEqual([undefined, undefined, undefined, undefined, undefined, 'カード'])
+    const card = parseBoard(
+      JSON.stringify({ nodes: [{ id: 'f', type: 'text', text: 'F', layout: { flow: 'row' } }] })
+    ).nodes[0]
+    expect(card).not.toHaveProperty('layout')
+  })
+})
+
 describe('countUnreadNodes', () => {
   it('カードと枠のほかの種類のノード（file・link など）と、形の崩れたノードを数える', () => {
     const source = JSON.stringify({

@@ -32,8 +32,44 @@ export interface Card {
   frame?: string
 }
 
+/** 枠の並べ方の向き。column は縦 1 列、row は横 1 行 */
+export type LayoutFlow = 'column' | 'row'
+
+/** 枠の並べ方（ファイルの `"layout"` の項目。Figma の Auto Layout に寄せた、BrainCanvas が足した項目）。
+ * 値のある枠は、中身を flow の向きに、縁との間を padding（4 辺共通）、中身どうしの間を gap にして並べ、
+ * 枠の大きさを中身に合わせる。値のない枠は、人の置き方を守る */
+export interface FrameLayout {
+  flow: LayoutFlow
+  gap: number
+  padding: number
+}
+
+/** `"layout"` で gap・padding を省いたときの値 */
+export const DEFAULT_LAYOUT_SPACING = 40
+
+/** ファイルの `"layout"` の値を読む。項目がなければ undefined、読めなければ 'unreadable'。
+ * flow は column か row（なければ読めない）。gap・padding は 0 以上の数で、省けば DEFAULT_LAYOUT_SPACING。
+ * 数は整数に丸める。ほかの項目は見ない */
+export function readFrameLayout(value: unknown): FrameLayout | 'unreadable' | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return 'unreadable'
+  const { flow, gap, padding } = value as Record<string, unknown>
+  if (flow !== 'column' && flow !== 'row') return 'unreadable'
+  const spacing = (number: unknown): number | undefined =>
+    number === undefined
+      ? DEFAULT_LAYOUT_SPACING
+      : typeof number === 'number' && Number.isFinite(number) && number >= 0
+        ? Math.round(number)
+        : undefined
+  const readGap = spacing(gap)
+  const readPadding = spacing(padding)
+  if (readGap === undefined || readPadding === undefined) return 'unreadable'
+  return { flow, gap: readGap, padding: readPadding }
+}
+
 /** 枠（JSON Canvas の group ノード）。中に入るものは位置で決まる。missing と frame はカードと同じ
- * （枠の中に枠を入れるのはまだ扱わないので、枠の frame はアプリが消すだけ） */
+ * （枠の中に枠を入れるのはまだ扱わないので、枠の frame はアプリが消すだけ）。
+ * layout は並べ方（読めない値は持たない） */
 export interface Frame {
   id: string
   type: 'group'
@@ -45,6 +81,7 @@ export interface Frame {
   color?: CanvasColor
   missing?: MissingGeometry
   frame?: string
+  layout?: FrameLayout
 }
 
 export type BoardNode = Card | Frame

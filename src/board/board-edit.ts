@@ -2,7 +2,13 @@
 // 扱わない種類のノードや知らない項目は、そのまま残す
 
 import { NEW_BOARD_INDENT } from './board-create'
-import { isCanvasColor, type CanvasColor, type LineEnd } from './board-model'
+import {
+  isCanvasColor,
+  readFrameLayout,
+  type CanvasColor,
+  type FrameLayout,
+  type LineEnd
+} from './board-model'
 
 /** ファイルの中の JSON のオブジェクト（ノードや線）。アプリが扱わない項目もそのまま持つ */
 export type JsonObject = Record<string, unknown>
@@ -40,7 +46,7 @@ export interface AddCardEdit {
 }
 
 /** 枠を足す。今ある枠のうち一番後ろの枠のすぐ後（枠の中で一番上）に置く。枠がなければ先頭に置く。
- * 名前が空白だけなら名前の項目は書かない */
+ * 名前が空白だけなら名前の項目は書かない。layout（並べ方）があれば書く */
 export interface AddFrameEdit {
   type: 'add-frame'
   id: string
@@ -49,6 +55,7 @@ export interface AddFrameEdit {
   y: number
   width: number
   height: number
+  layout?: FrameLayout
 }
 
 /** 枠の名前を変える。空白だけなら名前を消す */
@@ -56,6 +63,13 @@ export interface SetFrameLabelEdit {
   type: 'set-frame-label'
   id: string
   label: string
+}
+
+/** 枠の並べ方（`"layout"`）を書く。null なら項目を消す */
+export interface SetFrameLayoutEdit {
+  type: 'set-frame-layout'
+  id: string
+  layout: FrameLayout | null
 }
 
 /** カードか枠の色を変える。null なら色を消す */
@@ -188,6 +202,7 @@ export type BoardEdit =
   | AddCardEdit
   | AddFrameEdit
   | SetFrameLabelEdit
+  | SetFrameLayoutEdit
   | SetNodeColorEdit
   | SetLineColorEdit
   | MoveNodesEdit
@@ -220,6 +235,7 @@ export const RESTORABLE_KEYS: readonly string[] = [
   'text',
   'label',
   'color',
+  'layout',
   'fromEnd',
   'toEnd'
 ]
@@ -438,7 +454,8 @@ function applyEdit(json: JsonObject, edit: BoardEdit, skip: () => void): BoardEd
         id: edit.id,
         type: 'group',
         ...(edit.label.trim() === '' ? {} : { label: edit.label }),
-        ...roundGeometry(edit)
+        ...roundGeometry(edit),
+        ...(edit.layout === undefined ? {} : { layout: layoutJson(edit.layout) })
       }
       json.nodes = insertInStack(ensureList('nodes'), [frame], isGroupNode)
       return [{ type: 'remove-node', id: edit.id, expect: structuredClone(frame) }]
@@ -450,6 +467,14 @@ function applyEdit(json: JsonObject, edit: BoardEdit, skip: () => void): BoardEd
       return changeFields('node', node, ['label'], () =>
         setOrDelete(node, 'label', edit.label.trim() === '' ? undefined : edit.label)
       )
+    }
+    case 'set-frame-layout': {
+      const node = findNode(edit.id)
+      if (node?.type !== 'group') return []
+      return changeFields('node', node, ['layout'], () => {
+        if (edit.layout === null) delete node.layout
+        else node.layout = layoutJson(edit.layout)
+      })
     }
     case 'set-node-color': {
       const node = findNode(edit.id)
@@ -777,10 +802,21 @@ export function toBoardEdits(value: unknown): BoardEdit[] {
         return { type: 'add-card', id, text: item.text, ...pickGeometry(item) }
       }
       if (item.type === 'add-frame' && typeof item.label === 'string' && hasGeometry(item)) {
-        return { type: 'add-frame', id, label: item.label, ...pickGeometry(item) }
+        const layout = readFrameLayout(item.layout)
+        if (layout !== 'unreadable') {
+          const frame = { type: 'add-frame', id, label: item.label, ...pickGeometry(item) } as const
+          return layout === undefined ? frame : { ...frame, layout }
+        }
       }
       if (item.type === 'set-frame-label' && typeof item.label === 'string') {
         return { type: 'set-frame-label', id, label: item.label }
+      }
+      if (item.type === 'set-frame-layout') {
+        if (item.layout === null) return { type: 'set-frame-layout', id, layout: null }
+        const layout = readFrameLayout(item.layout)
+        if (layout !== undefined && layout !== 'unreadable') {
+          return { type: 'set-frame-layout', id, layout }
+        }
       }
       if (
         (item.type === 'set-node-color' || item.type === 'set-line-color') &&
@@ -859,6 +895,11 @@ function roundGeometry({ x, y, width, height }: Geometry): Geometry {
     width: Math.round(width),
     height: Math.round(height)
   }
+}
+
+/** 並べ方を、ファイルに書く形（flow・gap・padding の順の新しいオブジェクト）にする */
+function layoutJson({ flow, gap, padding }: FrameLayout): JsonObject {
+  return { flow, gap: Math.round(gap), padding: Math.round(padding) }
 }
 
 /** 値があれば項目に書き、なければ項目を消す */

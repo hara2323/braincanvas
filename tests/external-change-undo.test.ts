@@ -42,10 +42,10 @@ describe('externalChangeUndo', () => {
     custom: true
   })
 
-  it('文・色・位置と大きさ・名前・線のラベルの変更を戻し、ファイルを文字どおり元に戻す', () => {
+  it('文・色・位置と大きさ・名前・並べ方・線のラベルの変更を戻し、ファイルを文字どおり元に戻す', () => {
     const after = write({
       nodes: [
-        { ...frame('f', '新しい名前'), color: '4' },
+        { ...frame('f', '新しい名前'), color: '4', layout: { flow: 'row', gap: 20, padding: 40 } },
         { ...card('a', 'A を直した'), x: 300 },
         card('b', 'B', 0, 100),
         { ...card('c', 'C', 0, 200), height: 120 }
@@ -88,7 +88,7 @@ describe('externalChangeUndo', () => {
   it('線の両端や知らない項目が変わったものは、そっくり前の形に戻す', () => {
     const after = write({
       nodes: [
-        { ...frame('f', '枠'), layout: { flow: 'column', gap: 40 } },
+        { ...frame('f', '枠'), styleAttributes: { border: 'dashed' } },
         card('a', 'A'),
         card('b', 'B', 0, 100),
         card('c', 'C', 0, 200)

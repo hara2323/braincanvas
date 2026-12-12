@@ -76,7 +76,7 @@ export function toFlowNodes(board: Board): BoardFlowNode[] {
         ...common,
         type: 'frame',
         zIndex: FRAME_Z_INDEX,
-        data: { label: node.label, color, missing, frame }
+        data: { label: node.label, color, missing, frame, layout: node.layout }
       }
     }
     return { ...common, type: 'card', data: { text: node.text, color, missing, frame } }
@@ -115,7 +115,8 @@ export function toBoardNode(node: BoardFlowNode): BoardNode {
   const color = node.data.color === undefined ? {} : { color: node.data.color }
   if (node.type === 'frame') {
     const label = node.data.label === undefined ? {} : { label: node.data.label }
-    return { id: node.id, type: 'group', ...toBox(node), ...label, ...color }
+    const layout = node.data.layout === undefined ? {} : { layout: node.data.layout }
+    return { id: node.id, type: 'group', ...toBox(node), ...label, ...color, ...layout }
   }
   return { id: node.id, type: 'text', text: node.data.text, ...toBox(node), ...color }
 }

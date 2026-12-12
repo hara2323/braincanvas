@@ -1,16 +1,19 @@
 // 盤面の入れ子と並び。JSON Canvas の枠は中身の一覧を持たないので、位置から組み立てる：
 // ノードの四角をすっかり含む枠のうち、一番内側の枠を親とする。
-// 枠の中の並びの向き（縦 1 列・横 1 行・自由な置き方）も、位置から見分ける
+// 枠の中の並びの向き（縦 1 列・横 1 行・自由な置き方）も、位置から見分ける。
+// ただし、並べ方の値（layout）のある枠は、値の向きとし、中身もその向きの順に並べる
+// （列ごとに積む枠は、中身を位置で列に分け、左の列から順に、列の中は上から下に並べる）
 
 import { boxContains, boxesOverlap, type Geometry } from './board-edit'
-import type { Board, BoardNode, Card, Frame } from './board-model'
+import type { Board, BoardNode, Card, Frame, FrameLayout } from './board-model'
 
 /** 並びの向き。column は縦 1 列（上下に重ならずに積まれ、どれも横の範囲が重なる）、row は横 1 行
  * （左右に重ならずに並び、どれも縦の範囲が重なる）、free はどちらでもない置き方、empty は中身がない。
- * 中身が 1 つなら column とする */
-export type Flow = 'column' | 'row' | 'free' | 'empty'
+ * 中身が 1 つなら column とする。grid（格子）と stacks（列ごとに積む）は並べ方の値のある枠だけで、位置からは見分けない */
+export type Flow = 'column' | 'row' | 'grid' | 'stacks' | 'free' | 'empty'
 
-/** 入れ子の中の枠。children はその枠にじかに入っているもの（並びの順） */
+/** 入れ子の中の枠。children はその枠にじかに入っているもの（並びの順）。
+ * 並べ方の値のある枠の flow は値の向き（中身がなければ empty） */
 export interface TreeFrame {
   node: Frame
   flow: Flow
@@ -24,10 +27,9 @@ export interface TreeCard {
 export type TreeNode = TreeFrame | TreeCard
 
 export interface BoardTree {
-  /** どの枠にも入っていないもの（並びの順） */
+  /** どの枠にも入っていないもの（並びの順）。並びの向きは持たない
+   * （盤面の一番上は、位置が並びに見えても自由な置き方として扱うため。人が並べた枠を、並びとみなして全部ずらさない） */
   items: TreeNode[]
-  /** 盤面の一番上の並びの向き */
-  flow: Flow
   /** 位置の書いていないノード（アプリが置くまで、どこにあるか分からない）。ファイルの並びの順 */
   unplaced: BoardNode[]
 }
@@ -53,15 +55,24 @@ export function buildTree(board: Board): BoardTree {
     childrenOf.set(key, [...(childrenOf.get(key) ?? []), node])
   }
 
-  const arrange = (nodes: readonly BoardNode[]): { flow: Flow; children: TreeNode[] } => {
-    const flow = flowOf(nodes)
-    return { flow, children: inFlowOrder(nodes, flow).map(toTreeNode) }
+  const arrange = (
+    nodes: readonly BoardNode[],
+    layout?: FrameLayout
+  ): { flow: Flow; children: TreeNode[] } => {
+    const flow = layout === undefined || nodes.length === 0 ? flowOf(nodes) : layout.flow
+    const ordered =
+      layout?.flow === 'stacks'
+        ? stackColumnsOf(nodes, layout.columns ?? 1).flat()
+        : inFlowOrder(nodes, flow)
+    return { flow, children: ordered.map(toTreeNode) }
   }
   const toTreeNode = (node: BoardNode): TreeNode =>
-    node.type === 'group' ? { node, ...arrange(childrenOf.get(node.id) ?? []) } : { node }
+    node.type === 'group'
+      ? { node, ...arrange(childrenOf.get(node.id) ?? [], node.layout) }
+      : { node }
 
   const top = arrange(childrenOf.get(undefined) ?? [])
-  return { items: top.children, flow: top.flow, unplaced }
+  return { items: top.children, unplaced }
 }
 
 /** ノードの重なりの順（ファイルの並びの位置） */
@@ -128,9 +139,29 @@ function rangesShareSpan(nodes: readonly Geometry[], axis: Axis): boolean {
   return start < end
 }
 
-/** 並びの順に並べる。横 1 行は左から右、それ以外は上から下（同じ高さなら左から右） */
+/** 並びの順に並べる。横 1 行は左から右、それ以外（格子も）は上から下（同じ高さなら左から右） */
 export function inFlowOrder<T extends Geometry>(items: readonly T[], flow: Flow): T[] {
   return flow === 'row' ? [...items].sort((a, b) => a.x - b.x || a.y - b.y) : byReadingOrder(items)
+}
+
+/** 列ごとに積む枠の中身を、位置で列に分ける（左の列から。列の中は上から下、同じ高さなら左から右）。
+ * 横の範囲が重なるものを同じ列とする（重なりを左から順にたどる）。列が columns より多ければ、多い分の列の中身を
+ * 列の順に、columns 本目の列の下に足す。列が columns より少なければ少ないまま返す（足りない列は空の列として右に足す） */
+export function stackColumnsOf<T extends Geometry>(items: readonly T[], columns: number): T[][] {
+  const groups: { items: T[]; right: number }[] = []
+  for (const item of [...items].sort((a, b) => a.x - b.x || a.y - b.y)) {
+    const last = groups.at(-1)
+    if (last !== undefined && item.x < last.right) {
+      last.items.push(item)
+      last.right = Math.max(last.right, item.x + item.width)
+    } else {
+      groups.push({ items: [item], right: item.x + item.width })
+    }
+  }
+  const lists = groups.map((group) => byReadingOrder(group.items))
+  const limit = Math.max(1, columns)
+  if (lists.length <= limit) return lists
+  return [...lists.slice(0, limit - 1), lists.slice(limit - 1).flat()]
 }
 
 /** 上から下、同じ高さなら左から右の順に並べる */

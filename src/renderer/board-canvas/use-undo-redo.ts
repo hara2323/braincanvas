@@ -17,17 +17,17 @@ interface UndoRedoOptions {
   onFail: () => void
 }
 
-// 「外から変わった所は戻しませんでした」を出しておく長さ（ms）
+// 「後から変わった所は戻しませんでした」を出しておく長さ（ms）
 const KEPT_NOTICE_MS = 4000
 
 interface UndoRedo {
-  /** 取り消し・やり直しで、自分の操作の後に外から変わった所を戻さなかったか。しばらくしたら false に戻る */
-  keptExternal: boolean
+  /** 取り消し・やり直しで、戻す操作の後に変わった所を戻さなかったか。しばらくしたら false に戻る */
+  keptLater: boolean
 }
 
 /** ⌘Z で取り消し、⇧⌘Z でやり直す（Windows・Linux では Ctrl+Z、Ctrl+Shift+Z、Ctrl+Y）。
- * 書いている途中の欄では、文字の取り消し・やり直しに任せる。
- * 戻したら、盤面をファイルから読み直して出し直す。自分の操作の後に外から変わった所は戻さず、そのことを知らせる。
+ * 戻すのは、自分の操作と外からの書き換え（記録に入っている順）。書いている途中の欄では、文字の取り消し・やり直しに任せる。
+ * 戻したら、盤面をファイルから読み直して出し直す。戻す操作の後に変わった所は戻さず、そのことを知らせる。
  * 1 回分が全部戻せなかったときも、その 1 回分を使ったことにする（もっと前の操作を黙って戻さない） */
 export function useUndoRedo({
   active,
@@ -36,12 +36,12 @@ export function useUndoRedo({
   reload,
   onFail
 }: UndoRedoOptions): UndoRedo {
-  const [keptExternal, setKeptExternal] = useState(false)
+  const [keptLater, setKeptLater] = useState(false)
   const noticeTimer = useRef<number | undefined>(undefined)
   const showKept = (): void => {
     window.clearTimeout(noticeTimer.current)
-    setKeptExternal(true)
-    noticeTimer.current = window.setTimeout(() => setKeptExternal(false), KEPT_NOTICE_MS)
+    setKeptLater(true)
+    noticeTimer.current = window.setTimeout(() => setKeptLater(false), KEPT_NOTICE_MS)
   }
   useEffect(() => () => window.clearTimeout(noticeTimer.current), [])
 
@@ -93,5 +93,5 @@ export function useUndoRedo({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [active])
 
-  return { keptExternal }
+  return { keptLater }
 }

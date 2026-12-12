@@ -1,12 +1,32 @@
 // `braincanvas edit` の操作を盤面に当てる。座標は flow-layout の決まりで決め、
 // ファイルへの書き換えは、アプリの編集と同じ編集の並び（board-edit）にする（アプリが扱わない項目やノードはそのまま残る）。
+// 作る枠には並べ方の値（縦 1 列・間隔 40・余白 40）を付ける。値のない縦 1 列・横 1 行の枠は、中身を変えたら
+// （入れた・抜いた・消した・中のカードの文を変えた）、今の並びに合う値を付けて並べ直す。
 // どれか 1 つの操作でも当てられなければ、どれも当てずに、わけを返す
 
-import { createId, type BoardEdit } from './board-edit'
-import type { Board, BoardNode, Card, Frame, Line, LineEnd } from './board-model'
-import { firstLine } from './board-outline'
+import { alignNodes } from './align-nodes'
+import { boxesOverlap, createId, sameJson, type BoardEdit, type Geometry } from './board-edit'
+import {
+  DEFAULT_LAYOUT_SPACING,
+  hasColumns,
+  layoutColumns,
+  type Board,
+  type BoardNode,
+  type Card,
+  type Frame,
+  type Line,
+  type LineEnd
+} from './board-model'
+import { describeLayout, firstLine } from './board-outline'
 import type { EditOp, LineArrow, Position, PutItem } from './edit-ops'
-import { EMPTY_FRAME_HEIGHT, FlowLayout, type ContainerId, type FreeSpot } from './flow-layout'
+import {
+  EMPTY_FRAME_HEIGHT,
+  FlowLayout,
+  MIN_FRAME_WIDTH,
+  type ContainerId,
+  type FreeSpot,
+  type StackSpot
+} from './flow-layout'
 
 /** 新しいカードの幅（アプリで足すときと同じ） */
 export const NEW_CARD_WIDTH = 260
@@ -14,6 +34,11 @@ export const NEW_CARD_WIDTH = 260
  * 文を変えるカードは、今の高さが上限より高ければ（人が広げた）、今の高さまで伸ばす */
 export const MIN_CARD_HEIGHT = 60
 export const MAX_CARD_HEIGHT = 400
+/** resize で変えられる大きさの下限（アプリで大きさを変えるときと同じ） */
+export const MIN_RESIZED_CARD_WIDTH = 120
+export const MIN_RESIZED_FRAME = { width: 160, height: 100 }
+/** resize で枠を縮めるとき、中身と縁の間に残す幅（今それより狭ければ、今の幅まで） */
+const RESIZE_INNER_MARGIN = 20
 
 /** 高さを測るカード：文と幅 */
 export interface MeasureRequest {
@@ -47,6 +72,8 @@ export interface EditCounts {
   texts: number
   colors: number
   renames: number
+  resized: number
+  aligned: number
   /** 操作で直に動かしたもの以外で、ずらしたか大きさを合わせたもの */
   reflowed: number
 }
@@ -69,25 +96,19 @@ export function measureKey(text: string, width: number): string {
   return `${width}\n${text}`
 }
 
-/** 操作を当てる前に高さを測っておくカード（新しいカードと、文を変えるカード）。同じものは 1 つにする */
+/** 操作を当てる前に高さを測っておくカード（新しいカード、文を変えるカード、幅を変えるカード）。同じものは 1 つにする。
+ * 新しいカードの幅は置く所で決まるので、仮の高さで操作を一度当ててみて、高さを聞かれた文と幅を集める
+ * （幅は高さで変わらない）。当てられない操作があれば、そこまでの分を返す（わけは本当に当てるときに出す） */
 export function measureRequests(board: Board, ops: readonly EditOp[]): MeasureRequest[] {
-  const widths = new Map(board.nodes.map((node) => [node.id, node.width]))
-  const keyed = new Set<string>()
   const requests = new Map<string, MeasureRequest>()
-  const add = (text: string, width: number): void => {
-    requests.set(measureKey(text, width), { text, width })
-  }
-  for (const op of ops) {
-    if (op.op === 'put') {
-      for (const item of op.items) {
-        if (typeof item === 'string') continue
-        add(item.text, NEW_CARD_WIDTH)
-        if (item.key !== undefined) keyed.add(item.key)
-      }
-    } else if (op.op === 'text') {
-      const width = keyed.has(op.id) ? NEW_CARD_WIDTH : widths.get(op.id)
-      if (width !== undefined) add(op.text, width)
+  const planner = new Planner(board, {
+    heightOf: (text, width) => {
+      requests.set(measureKey(text, width), { text, width })
+      return MIN_CARD_HEIGHT
     }
+  })
+  for (const op of ops) {
+    if (planner.apply(op) !== undefined) break
   }
   return [...requests.values()]
 }
@@ -126,6 +147,8 @@ class Planner {
     texts: 0,
     colors: 0,
     renames: 0,
+    resized: 0,
+    aligned: 0,
     reflowed: 0
   }
   private readonly newId: (used: ReadonlySet<string>) => string
@@ -157,6 +180,12 @@ class Planner {
         return this.setColor(op)
       case 'rename':
         return this.rename(op)
+      case 'layout':
+        return this.setLayout(op)
+      case 'resize':
+        return this.resize(op)
+      case 'align':
+        return this.alignItems(op)
       case 'line':
         return this.addLine(op)
     }
@@ -167,10 +196,11 @@ class Planner {
     if ('error' in container) return container.error
     const position = this.arrange(container.id, op.position, [])
     if (typeof position === 'string') return position
+    this.layout.adopt(container.id)
     const index =
       this.layout.flowOf(container.id) === 'free'
         ? undefined
-        : this.indexFor(container.id, position)
+        : this.whereFor(container.id, position)
     if (typeof index === 'string') return index
     const keyError = this.checkKey(op.key)
     if (keyError !== undefined) return keyError
@@ -181,10 +211,11 @@ class Planner {
       type: 'group',
       x: 0,
       y: 0,
-      width: this.layout.newFrameWidth(container.id),
+      width: MIN_FRAME_WIDTH,
       height: EMPTY_FRAME_HEIGHT,
       ...(label === undefined ? {} : { label }),
-      ...(op.color === undefined ? {} : { color: op.color })
+      ...(op.color === undefined ? {} : { color: op.color }),
+      layout: { flow: 'column', gap: DEFAULT_LAYOUT_SPACING, padding: DEFAULT_LAYOUT_SPACING }
     }
     this.layout.addNode(frame, container.id, index ?? freeSpots([id], position)[0][1])
     this.touch(id, container.id)
@@ -211,17 +242,19 @@ class Planner {
     }
     const position = this.arrange(container.id, op.position, moving)
     if (typeof position === 'string') return position
+    this.layout.adopt(container.id)
+    const width = this.newCardWidth(container.id, position, moving)
     if (this.layout.flowOf(container.id) === 'free') {
-      return this.putFree(op.items, container.id, position)
+      return this.putFree(op.items, container.id, position, width)
     }
     let previous: string | undefined
     for (const item of op.items) {
-      const taken = this.take(item, container.id)
+      const taken = this.take(item, container.id, width)
       if (typeof taken === 'string') return taken
       const index =
         previous === undefined
-          ? this.indexFor(container.id, position)
-          : this.layout.children(container.id).indexOf(previous) + 1
+          ? this.whereFor(container.id, position)
+          : this.nextAfter(container.id, previous)
       if (typeof index === 'string') return index
       this.place(taken, container.id, index)
       previous = taken.id
@@ -233,11 +266,12 @@ class Planner {
   private putFree(
     items: readonly PutItem[],
     container: ContainerId,
-    position: Position
+    position: Position,
+    width: number
   ): string | undefined {
     const taken: Taken[] = []
     for (const item of items) {
-      const each = this.take(item, container)
+      const each = this.take(item, container, width)
       if (typeof each === 'string') return each
       taken.push(each)
     }
@@ -251,8 +285,54 @@ class Planner {
     return undefined
   }
 
-  /** 入れるものを用意する：今あるものなら入っている所から抜き、新しいカードなら作る（まだどこにも入れない） */
-  private take(item: PutItem, container: ContainerId): Taken | string {
+  /** 入れ物の position に作る新しいカードの幅。上・下（縦 1 列と列ごとに積むでは before・after も）に置く相手が
+   * カードなら、その幅。縦 1 列か列ごとに積むの列に入れるなら、その列のカード（入れるもの・移すものは除く）の幅が
+   * みな同じならその幅。ほかは NEW_CARD_WIDTH（表や幅のそろった列に足したカードだけが細くならないように。
+   * Claude は outline からカードの幅を知れないので、自分では合わせられない） */
+  private newCardWidth(
+    container: ContainerId,
+    position: Position,
+    moving: readonly string[]
+  ): number {
+    const flow = this.layout.flowOf(container)
+    const side = 'side' in position ? position.side : undefined
+    const found = 'side' in position ? this.resolveNode(position.ref) : undefined
+    const ref = typeof found === 'string' ? found : undefined
+    const vertical =
+      side === 'above' ||
+      side === 'below' ||
+      ((side === 'before' || side === 'after') && (flow === 'column' || flow === 'stacks'))
+    const refNode = ref === undefined ? undefined : this.layout.node(ref)
+    if (vertical && refNode?.type === 'text') return refNode.width
+
+    const sameWidth = (ids: readonly string[]): number => {
+      const widths = new Set<number>()
+      for (const id of ids) {
+        const node = this.layout.node(id)
+        if (node?.type === 'text' && !moving.includes(id)) widths.add(node.width)
+      }
+      return widths.size === 1 ? [...widths][0] : NEW_CARD_WIDTH
+    }
+    if (flow === 'column') return sameWidth(this.layout.children(container))
+    if (flow !== 'stacks' || container === undefined) return NEW_CARD_WIDTH
+    const filled = this.layout.stackColumns(container).filter((ids) => ids.length > 0)
+    const place = ref === undefined ? undefined : this.layout.stackPlace(ref)
+    const column =
+      side === undefined
+        ? 'at' in position && position.at === 'start'
+          ? 0
+          : filled.length - 1
+        : place === undefined
+          ? undefined
+          : place.column + (side === 'leftOf' ? -1 : side === 'rightOf' ? 1 : 0)
+    // 新しく作る列なら、くらべるカードがない
+    return column === undefined || filled[column] === undefined
+      ? NEW_CARD_WIDTH
+      : sameWidth(filled[column])
+  }
+
+  /** 入れるものを用意する：今あるものなら入っている所から抜き、新しいカードなら幅 width で作る（まだどこにも入れない） */
+  private take(item: PutItem, container: ContainerId, width: number): Taken | string {
     if (typeof item === 'string') {
       const found = this.resolveNode(item)
       if (typeof found === 'object') return found.error
@@ -264,11 +344,12 @@ class Planner {
         this.movedFrames.add(found)
       }
       this.touch(this.layout.parentOf(found))
+      this.layout.adopt(this.layout.parentOf(found))
       this.layout.detach(found)
       this.counts.moved++
       return { id: found }
     }
-    const measured = this.options.heightOf(item.text, NEW_CARD_WIDTH)
+    const measured = this.options.heightOf(item.text, width)
     if (measured === undefined) return `カードの高さを測れていません：${firstLine(item.text)}`
     const height = clampHeight(measured, MAX_CARD_HEIGHT)
     const keyError = this.checkKey(item.key)
@@ -280,7 +361,7 @@ class Planner {
       text: item.text,
       x: 0,
       y: 0,
-      width: NEW_CARD_WIDTH,
+      width,
       height,
       ...(item.color === undefined ? {} : { color: item.color })
     }
@@ -294,8 +375,8 @@ class Planner {
     return { id, card }
   }
 
-  /** 用意したものを、入れ物の where（並びなら何番目か、自由な置き方なら置く所）に入れる */
-  private place(taken: Taken, container: ContainerId, where: number | FreeSpot): void {
+  /** 用意したものを、入れ物の where（並びなら何番目か、列ごとに積むなら列と番号、自由な置き方なら置く所）に入れる */
+  private place(taken: Taken, container: ContainerId, where: number | FreeSpot | StackSpot): void {
     if (taken.card === undefined) this.layout.insert(taken.id, container, where)
     else this.layout.addNode(taken.card, container, where)
     for (const each of [taken.id, ...this.layout.descendants(taken.id)]) this.direct.add(each)
@@ -319,6 +400,8 @@ class Planner {
       [found, ...this.layout.descendants(found)].map((id) => [id, this.layout.node(id)!.type])
     )
     this.touch(this.layout.parentOf(found))
+    // 消す前に値を付ける（今の並びから値を決めるため。消せないと分かったら、当てた結果ごと捨てる）
+    this.layout.adopt(this.layout.parentOf(found))
     let removed: string[]
     if (node.type === 'text') {
       if (op.was === undefined) {
@@ -361,6 +444,7 @@ class Planner {
     this.layout.update(found, (each) => {
       if (each.type === 'text') each.text = op.text
     })
+    this.layout.adopt(this.layout.parentOf(found))
     this.layout.resize(found, { height })
     this.direct.add(found)
     this.touch(found)
@@ -401,6 +485,167 @@ class Planner {
     })
     this.touch(found)
     this.counts.renames++
+    return undefined
+  }
+
+  /** 枠の並べ方の値を変え、すぐ値どおりに並べ直す。書かなかった項目は、並べる値のある枠なら今の値、
+   * ない枠なら adopt で付く値（今の向き・間隔・余白から決める）にする。自由な置き方の値なら、今あるものを動かさない */
+  private setLayout(op: Extract<EditOp, { op: 'layout' }>): string | undefined {
+    const found = this.resolveNode(op.id)
+    if (typeof found === 'object') return found.error
+    const node = this.layout.node(found)!
+    if (node.type !== 'group') return `${describe(node)}は枠ではありません`
+    if (op.flow === 'free') {
+      this.layout.applyLayout(found, { flow: 'free' })
+    } else {
+      const current = this.layout.flowLayoutOf(found)
+      const flow = op.flow ?? current?.flow ?? this.layout.flowOf(found)
+      if (flow === 'free' || flow === 'empty') {
+        return `${describe(node)}は自由な置き方なので、flow（"column"・"row"・"grid"・"stacks"）を書いてください`
+      }
+      if (op.columns !== undefined && !hasColumns(flow)) {
+        return `${describe(node)}は格子でも列ごとに積むでもないので、columns は書けません（格子にするときは "flow": "grid"、列ごとに積むときは "flow": "stacks" も書いてください）`
+      }
+      const columns = !hasColumns(flow)
+        ? undefined
+        : (op.columns ?? (current?.flow === flow ? layoutColumns(current) : undefined))
+      if (hasColumns(flow) && columns === undefined) {
+        const flowName = flow === 'grid' ? '格子' : '列ごとに積む並べ方'
+        return `${describe(node)}を${flowName}にするときは、列の数（columns）を書いてください`
+      }
+      // 枠の大きさが変わると、入っている枠の中身が変わる。文を変えたときと同じく、今の並びから値を付けておく
+      this.layout.adopt(this.layout.parentOf(found))
+      const spacing = current ?? this.layout.inferredSpacing(found)
+      const stretch = op.stretch ?? current?.stretch === true
+      this.layout.applyLayout(found, {
+        flow,
+        ...(columns === undefined ? {} : { columns }),
+        gap: op.gap ?? spacing.gap,
+        padding: op.padding ?? spacing.padding,
+        ...(stretch ? { stretch: true } : {})
+      })
+    }
+    this.direct.add(found)
+    this.touch(found)
+    return undefined
+  }
+
+  /** カードの幅（高さは新しい幅で中身を測り直す）か、並べる値のない枠の幅・高さを変える。
+   * 入っている枠の中身の大きさが変わるので、文を変えたときと同じく、入っている枠に値を付ける */
+  private resize(op: Extract<EditOp, { op: 'resize' }>): string | undefined {
+    const found = this.resolveNode(op.id)
+    if (typeof found === 'object') return found.error
+    const node = this.layout.node(found)!
+    let size: { width?: number; height?: number }
+    if (node.type === 'text') {
+      if (op.height !== undefined || op.width === undefined) {
+        return `${describe(node)}の高さは中身で決まるので、width だけを書いてください`
+      }
+      if (op.width < MIN_RESIZED_CARD_WIDTH) {
+        return `カードの幅は ${MIN_RESIZED_CARD_WIDTH} 以上にしてください`
+      }
+      const measured = this.options.heightOf(node.text, op.width)
+      if (measured === undefined) return `カードの高さを測れていません：${firstLine(node.text)}`
+      size = {
+        width: op.width,
+        height: clampHeight(measured, Math.max(MAX_CARD_HEIGHT, node.height))
+      }
+    } else {
+      const layout = this.layout.flowLayoutOf(found)
+      if (layout !== undefined) {
+        return `${describe(node)}は並べ方の値（${describeLayout(layout)}）があり、大きさは中身で決まるので変えられません。間隔・余白・向きは layout で変えてください`
+      }
+      const error = this.checkFrameSize(found, op)
+      if (error !== undefined) return error
+      size = { width: op.width, height: op.height }
+    }
+    this.layout.adopt(this.layout.parentOf(found))
+    this.layout.resize(found, size)
+    this.direct.add(found)
+    this.touch(found)
+    this.counts.resized++
+    return undefined
+  }
+
+  /** 枠を縮める大きさが、下限と中身を切らない大きさ（中身と縁の間に RESIZE_INNER_MARGIN）を守るか。守らなければ、わけを返す。
+   * 今の大きさより大きくするのは、いつでもよい */
+  private checkFrameSize(
+    frameId: string,
+    size: { width?: number; height?: number }
+  ): string | undefined {
+    const frame = this.layout.node(frameId)!
+    const extent = this.layout.contentExtent(frameId)
+    for (const [key, name] of [
+      ['width', 'width'],
+      ['height', 'height']
+    ] as const) {
+      const value = size[key]
+      if (value === undefined || value >= frame[key]) continue
+      const inner = extent === undefined ? 0 : extent[key] + RESIZE_INNER_MARGIN
+      const least = Math.max(MIN_RESIZED_FRAME[key], Math.min(inner, frame[key]))
+      if (value < least) {
+        const reason = least === MIN_RESIZED_FRAME[key] ? '' : '中身がはみ出すので、'
+        return `${describe(frame)}の${reason}${name} は ${least} 以上にしてください`
+      }
+    }
+    return undefined
+  }
+
+  /** 同じ自由な置き方の所にじかに入っているものを、アプリの揃えるボタンと同じ決まりで揃える（中身ごと動かす）。
+   * 揃えると、前は重なっていなかったものどうしが重なるなら止める */
+  private alignItems(op: Extract<EditOp, { op: 'align' }>): string | undefined {
+    const ids: string[] = []
+    for (const item of op.items) {
+      const found = this.resolveNode(item)
+      if (typeof found === 'object') return found.error
+      if (ids.includes(found))
+        return `${describe(this.layout.node(found)!)}が items に 2 回あります`
+      ids.push(found)
+    }
+    const container = this.layout.parentOf(ids[0])
+    const outsider = ids.find((id) => this.layout.parentOf(id) !== container)
+    if (outsider !== undefined) {
+      return `items は同じ所にじかに入っているものにしてください（${describe(this.layout.node(ids[0])!)}は${this.placeName(container)}、${describe(this.layout.node(outsider)!)}は${this.placeName(this.layout.parentOf(outsider))}に入っています）`
+    }
+    const flow = this.layout.flowOf(container)
+    if (flow !== 'free') {
+      const flowName = {
+        column: '縦 1 列',
+        row: '横 1 行',
+        grid: '格子',
+        stacks: '列ごとに積む並べ方',
+        empty: '空'
+      }[flow]
+      return `${this.placeName(container)}は${flowName}なので、align は使えません。align は自由な置き方の所で使います（並びをそろえるときは layout）`
+    }
+    const moved = alignNodes(
+      ids.map((id) => {
+        const node = this.layout.node(id)!
+        const { x, y, width, height } = node
+        return { id, x, y, width, height, frame: node.type === 'group' }
+      }),
+      [],
+      op.to
+    )
+    const before = (id: string): Geometry => {
+      const { x, y, width, height } = this.layout.node(id)!
+      return { x, y, width, height }
+    }
+    const after = (id: string): Geometry => ({ ...before(id), ...moved.get(id) })
+    for (const id of moved.keys()) {
+      for (const other of this.layout.children(container)) {
+        if (other === id || (moved.has(other) && other < id)) continue
+        if (boxesOverlap(after(id), after(other)) && !boxesOverlap(before(id), before(other))) {
+          return `揃えると${describe(this.layout.node(id)!)}と${describe(this.layout.node(other)!)}が重なるので、揃えません`
+        }
+      }
+    }
+    for (const [id, to] of moved) {
+      this.layout.moveTo(id, to.x, to.y)
+      for (const each of [id, ...this.layout.descendants(id)]) this.direct.add(each)
+    }
+    this.touch(...ids)
+    this.counts.aligned += moved.size
     return undefined
   }
 
@@ -454,7 +699,8 @@ class Planner {
 
   /** 位置を、入れ物の並び方に合わせて読み替える。並び（縦 1 列・横 1 行）なら at・after・before に、
    * 自由な置き方なら at か上下左右にする。並びの向きに合わない上下左右なら、入れ物の中身が相手だけのときは
-   * その向きの並びに、ほかにもあるときは自由な置き方に変える。moving は入れ直すもの（中身として数えない） */
+   * その向きの並びに、ほかにもあるときは自由な置き方に変える。列ごとに積むなら、どの位置もそのまま（spotFor で読む）。
+   * moving は入れ直すもの（中身として数えない） */
   private arrange(
     container: ContainerId,
     position: Position,
@@ -474,11 +720,16 @@ class Planner {
       if (flow !== 'free') return { side, ref }
       return `${this.placeName(container)}は自由な置き方なので、after・before は使えません。above・below・leftOf・rightOf か at を使ってください`
     }
-    if (flow === 'free') return { side, ref }
+    if (flow === 'free' || flow === 'stacks') return { side, ref }
     const vertical = side === 'above' || side === 'below'
     const inOrder: Position = {
       side: side === 'above' || side === 'leftOf' ? 'before' : 'after',
       ref
+    }
+    // 格子では左・右は並びの前・後。上・下に入れても、後ろが 1 つずつ送られて相手の上や下には来ないので止める
+    if (flow === 'grid') {
+      if (!vertical) return inOrder
+      return `${this.placeName(container)}は格子なので、${side} では置けません。after・before・leftOf・rightOf か at を使ってください（格子では入れた所から後ろが 1 つずつ送られ、相手の上や下には来ないため）`
     }
     if (vertical === (flow === 'column')) return inOrder
     const others = this.layout.children(container).filter((each) => !moving.includes(each))
@@ -486,8 +737,64 @@ class Planner {
       this.layout.setFlow(container, vertical ? 'column' : 'row')
       return inOrder
     }
+    // 並べ方の値は Claude か人が決めたものなので、黙って自由な置き方にしない
+    if (this.layout.layoutOf(container) !== undefined) {
+      const flowName = flow === 'column' ? '縦 1 列' : '横 1 行'
+      const inside = flow === 'column' ? 'above・below' : 'leftOf・rightOf'
+      return `${this.placeName(container)}は${flowName}の並べ方（layout）があるので、${side} では置けません。並びの中なら ${inside}・after・before を使ってください`
+    }
     this.layout.setFlow(container, 'free')
     return { side, ref }
+  }
+
+  /** 並びの入れ物の中の、入れる所。列ごとに積む枠なら列と番号（spotFor）、ほかは並びの何番目か（indexFor） */
+  private whereFor(container: ContainerId, position: Position): number | StackSpot | string {
+    if (container !== undefined && this.layout.flowLayoutOf(container)?.flow === 'stacks') {
+      return this.spotFor(container, position)
+    }
+    return this.indexFor(container, position)
+  }
+
+  /** 並びの入れ物で、previous のすぐ後に入れる所（列ごとに積む枠なら、同じ列の下） */
+  private nextAfter(container: ContainerId, previous: string): number | StackSpot {
+    const place = this.layout.stackPlace(previous)
+    if (place !== undefined) return { column: place.column, index: place.index + 1 }
+    return this.layout.children(container).indexOf(previous) + 1
+  }
+
+  /** 列ごとに積む枠の中の、入れる所。above・before は相手と同じ列の相手の上、below・after は下。
+   * leftOf・rightOf は隣の列の、相手と同じくらいの高さ（真ん中が相手の真ん中より上にあるものの後ろ）。
+   * 隣に空でない列がなければ新しい列を作る（空の列がなければ、列の数を 1 つ増やす）。
+   * 先頭・末尾は並びの順の先頭・末尾（末尾は空でない一番右の列の下） */
+  private spotFor(container: string, position: Position): number | StackSpot | string {
+    if ('at' in position) {
+      return position.at === 'start' ? 0 : this.layout.children(container).length
+    }
+    const found = this.resolveNode(position.ref)
+    if (typeof found === 'object') return found.error
+    const place = this.layout.stackPlace(found)
+    if (place === undefined || this.layout.parentOf(found) !== container) {
+      return `${describe(this.layout.node(found)!)}は${this.placeName(container)}にじかに入っていません`
+    }
+    const { side } = position
+    if (side === 'above' || side === 'before') return place
+    if (side === 'below' || side === 'after')
+      return { column: place.column, index: place.index + 1 }
+    const filled = this.layout.stackColumns(container).filter((ids) => ids.length > 0)
+    const target = side === 'leftOf' ? place.column - 1 : place.column + 1
+    if (target < 0 || target >= filled.length) {
+      const layout = this.layout.flowLayoutOf(container)!
+      if (filled.length >= layoutColumns(layout)) {
+        this.layout.applyLayout(container, { ...layout, columns: layoutColumns(layout) + 1 })
+      }
+      return { column: Math.max(target, 0), index: 0, fresh: true }
+    }
+    const middle = (id: string): number => {
+      const node = this.layout.node(id)!
+      return node.y + node.height / 2
+    }
+    const index = filled[target].filter((id) => middle(id) < middle(found)).length
+    return { column: target, index }
   }
 
   /** 並び（縦 1 列・横 1 行）の入れ物の中の、入れる位置（並びの何番目か） */
@@ -583,7 +890,13 @@ class Planner {
       const geometry = { x: node.x, y: node.y, width: node.width, height: node.height }
       edits.push(
         node.type === 'group'
-          ? { type: 'add-frame', id: node.id, label: node.label ?? '', ...geometry }
+          ? {
+              type: 'add-frame',
+              id: node.id,
+              label: node.label ?? '',
+              ...geometry,
+              ...(node.layout === undefined ? {} : { layout: node.layout })
+            }
           : { type: 'add-card', id: node.id, text: node.text, ...geometry }
       )
       if (node.color !== undefined) {
@@ -613,6 +926,14 @@ class Planner {
       }
       if (before.type === 'group' && after.type === 'group' && after.label !== before.label) {
         edits.push({ type: 'set-frame-label', id: before.id, label: after.label ?? '' })
+        contentChanged = true
+      }
+      if (
+        before.type === 'group' &&
+        after.type === 'group' &&
+        !sameJson(after.layout, before.layout)
+      ) {
+        edits.push({ type: 'set-frame-layout', id: before.id, layout: after.layout ?? null })
         contentChanged = true
       }
       if (after.color !== before.color) {

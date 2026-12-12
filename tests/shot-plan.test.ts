@@ -5,6 +5,7 @@ import {
   SHOT_MAX_TOKENS,
   describeRegion,
   imageTokens,
+  planEditShots,
   planShots,
   type ShotPlan,
   type ShotRegion
@@ -241,5 +242,34 @@ describe('describeRegion', () => {
   it('名前のない枠は id を添える（名前が出ないので、上に名前の分を足さない）', () => {
     const result = plan(board(frame('X', 0, 0, 1000, 500)), { frame: 'X' })
     expect(result.regions.map(brief)).toEqual(['名前のない枠（X） -20,-20 1040x540 @0.5'])
+  })
+})
+
+describe('planEditShots', () => {
+  const nodes = [
+    frame('A', 0, 0, 400, 300, 'A'),
+    frame('A1', 40, 40, 320, 200, 'A1'),
+    card('a', 60, 80),
+    frame('B', 600, 0, 400, 300, 'B'),
+    card('b', 640, 40),
+    frame('C', 1200, 0, 400, 300, 'C'),
+    card('top', 0, 500)
+  ]
+  const briefs = (touched: string[]): string[] => {
+    const result = planEditShots(board(...nodes), new Set(touched))
+    if (!result.ok) throw new Error(result.error)
+    return result.plan.regions.map(brief)
+  }
+
+  it('触ったものを含む一番上の枠ごとに撮る（中の枠で触っても、一番上の枠）', () => {
+    expect(briefs(['a', 'b'])).toEqual([
+      '枠「A」 -20,-44 440x364 @0.5',
+      '枠「B」 580,-44 440x364 @0.5'
+    ])
+  })
+
+  it('枠に入っていない一番上のカードを触ったら盤面全体、触ったものがなければ撮らない', () => {
+    expect(briefs(['top', 'a'])).toEqual([plan(board(...nodes)).regions.map(brief)].flat())
+    expect(briefs([])).toEqual([])
   })
 })

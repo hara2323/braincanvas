@@ -10,6 +10,12 @@ import type { ShotJob } from '../board/shot-plan'
 // （ドラッグ中に届いて出さずに待った中身も、ドラッグを終えたときの保存の後に読み直して出す）
 const shownNumbers = new Map<string, number>()
 
+/** 読んだ盤面ファイルの中身と、外で変わった分を元に戻す編集 */
+interface ReadBoard {
+  text: string
+  undo: BoardEdit[]
+}
+
 // 画面から使える API。必要なものだけを window.braincanvas に出す
 const api = {
   /** フォルダを選ぶ画面を出し、その中の盤面の一覧を返す。やめたら null */
@@ -18,30 +24,35 @@ const api = {
   launchFolder: (): Promise<OpenedFolder | null> => ipcRenderer.invoke('launch-folder'),
   /** 開いたフォルダの中を探し直し、盤面の一覧を作り直して返す */
   reloadBoards: (): Promise<OpenedFolder> => ipcRenderer.invoke('reload-boards'),
-  /** 一覧にある盤面ファイルの中身を返す */
-  readBoard: (path: string): Promise<string> =>
+  /** 一覧にある盤面ファイルの中身と、前に画面が写していた中身から外で変わった分を元に戻す編集
+   * （タブが裏にあった間に書き換えられたなど。なければ空）を返す */
+  readBoard: (path: string): Promise<ReadBoard> =>
     ipcRenderer
       .invoke('read-board', path)
-      .then(({ text, shown }: { text: string; shown: number }) => {
+      .then(({ text, shown, undo }: { text: string; shown: number; undo: BoardEdit[] }) => {
         shownNumbers.set(path, shown)
-        return text
+        return { text, undo }
       }),
   /** 一覧にある盤面ファイルに、画面での編集を書き込み、それを元に戻す編集（取り消し用）と、
    * 取り消し用の編集を外から変わった所に当てなかったかを返す */
   editBoard: (path: string, edits: BoardEdit[]): Promise<EditResult> =>
     ipcRenderer.invoke('edit-board', path, edits, shownNumbers.get(path) ?? 0),
-  /** 一覧にある盤面ファイルを見張る。外から変わったら onChange に中身（読めなければ null）を渡す。
-   * 返す関数を呼ぶと見張りをやめる */
-  watchBoard: (path: string, onChange: (text: string | null) => void): (() => void) => {
+  /** 一覧にある盤面ファイルを見張る。外から変わったら onChange に中身（読めなければ null）と、
+   * それを元に戻す編集（なければ空）を渡す。返す関数を呼ぶと見張りをやめる */
+  watchBoard: (
+    path: string,
+    onChange: (text: string | null, undo: BoardEdit[]) => void
+  ): (() => void) => {
     const listener = (
       _event: IpcRendererEvent,
       changedPath: string,
       text: string | null,
-      shown: number
+      shown: number,
+      undo: BoardEdit[]
     ): void => {
       if (changedPath !== path) return
       shownNumbers.set(path, shown)
-      onChange(text)
+      onChange(text, undo)
     }
     ipcRenderer.on('board-changed', listener)
     void ipcRenderer.invoke('watch-board', path)

@@ -10,9 +10,12 @@ declare global {
       openFolder(): Promise<OpenedFolder | null>
       launchFolder(): Promise<OpenedFolder | null>
       reloadBoards(): Promise<OpenedFolder>
-      readBoard(path: string): Promise<string>
+      readBoard(path: string): Promise<{ text: string; undo: BoardEdit[] }>
       editBoard(path: string, edits: BoardEdit[]): Promise<EditResult>
-      watchBoard(path: string, onChange: (text: string | null) => void): () => void
+      watchBoard(
+        path: string,
+        onChange: (text: string | null, undo: BoardEdit[]) => void
+      ): () => void
       chooseBoardFolder(current: string): Promise<ChosenFolder | null>
       createBoard(folder: string, name: string): Promise<CreatedBoard>
       shot: {

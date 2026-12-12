@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { BoardEdit } from '../src/board/board-edit'
+import { applyBoardEdits, type BoardEdit } from '../src/board/board-edit'
 import { BoardSync } from '../src/main/board-sync'
 
 const boardText = (text: string): string =>
@@ -21,10 +21,13 @@ let folder: string
 let path: string
 let sync: BoardSync
 let received: (string | null)[]
+// 届いた中身ごとの、外からの変更を元に戻す編集
+let undos: BoardEdit[][]
 // 画面が最後に受け取った中身の番号（preload が覚えて保存に添えるもの）
 let shown: number
-const listener = (text: string | null, number: number): void => {
+const listener = (text: string | null, number: number, undo: BoardEdit[]): void => {
   received.push(text)
+  undos.push(undo)
   shown = number
 }
 const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
@@ -35,6 +38,7 @@ beforeEach(async () => {
   await writeFile(path, SOURCE, 'utf8')
   sync = new BoardSync()
   received = []
+  undos = []
   shown = 0
 })
 
@@ -46,7 +50,7 @@ afterEach(async () => {
 /** 画面が読んで、見張りを始めたところまで進める（アプリで盤面を開いたときと同じ順） */
 async function openBoard(): Promise<void> {
   const read = await sync.read(path)
-  expect(read).toEqual({ text: SOURCE, shown: 1 })
+  expect(read).toEqual({ text: SOURCE, shown: 1, undo: [] })
   shown = read.shown
   sync.watch(path, listener)
   await wait(QUIET_MS)
@@ -157,5 +161,52 @@ describe('BoardSync', () => {
     await writeFile(path, boardText('外から'), 'utf8')
     await wait(QUIET_MS)
     expect(received).toEqual([])
+  })
+
+  describe('外からの変更を元に戻す編集', () => {
+    it('外から書き換えたら、それを元に戻す編集が中身と一緒に届く', async () => {
+      await openBoard()
+      await writeFile(path, boardText('外から'), 'utf8')
+      await vi.waitFor(() => expect(received).toHaveLength(1), { timeout: 3000 })
+      expect(applyBoardEdits(boardText('外から'), undos[0])).toBe(SOURCE)
+    })
+
+    it('見張っていない間（タブが裏にあった間）に書き換えられたら、次に読んだときに返す', async () => {
+      await openBoard()
+      sync.unwatch(path)
+      await writeFile(path, boardText('裏で'), 'utf8')
+      const read = await sync.read(path)
+      expect(read.text).toBe(boardText('裏で'))
+      expect(applyBoardEdits(read.text, read.undo)).toBe(SOURCE)
+      // もう一度読んでも、同じ変更は返さない
+      expect((await sync.read(path)).undo).toEqual([])
+    })
+
+    it('アプリ自身の保存は、外からの変更として返さない', async () => {
+      await openBoard()
+      await sync.edit(path, [MOVE], shown)
+      expect((await sync.read(path)).undo).toEqual([])
+    })
+
+    it('保存に混ざった外からの変更は、その分だけを元に戻す編集が届く', async () => {
+      await openBoard()
+      await writeFile(path, boardText('外から'), 'utf8')
+      await sync.edit(path, [MOVE], shown)
+      const written = await readFile(path, 'utf8')
+      expect(received).toEqual([written])
+      // 外からの変更（文）だけを戻し、自分の編集（位置）は残す
+      const undone = JSON.parse(applyBoardEdits(written, undos[0])).nodes[0]
+      expect(undone).toMatchObject({ text: 'A', x: 40 })
+    })
+
+    it('読めない中身の間は覚えず、次に読めた中身は最後に読めた中身と比べる', async () => {
+      await openBoard()
+      await writeFile(path, '{ 書きかけ', 'utf8')
+      await vi.waitFor(() => expect(received).toEqual(['{ 書きかけ']), { timeout: 3000 })
+      expect(undos[0]).toEqual([])
+      await writeFile(path, boardText('書き終えた'), 'utf8')
+      await vi.waitFor(() => expect(received).toHaveLength(2), { timeout: 3000 })
+      expect(applyBoardEdits(boardText('書き終えた'), undos[1])).toBe(SOURCE)
+    })
   })
 })

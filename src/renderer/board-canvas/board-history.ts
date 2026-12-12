@@ -34,9 +34,11 @@ export class BoardHistory {
     if (last?.key === key) last.key = undefined
   }
 
-  /** 最後の操作の目印が key なら、その操作を忘れる（足したカードを空のまま消したときなど） */
-  forgetLast(key: string): void {
-    if (this.undoSteps.at(-1)?.key === key) this.undoSteps.pop()
+  /** 最後の操作の目印が key なら、その操作を忘れ、それを元に戻す編集を返す（足したカードを空のまま消したときなど）。
+   * 目印が違えば何もせず undefined */
+  forgetLast(key: string): Promise<BoardEdit[]> | undefined {
+    if (this.undoSteps.at(-1)?.key !== key) return undefined
+    return this.undoSteps.pop()?.undo
   }
 
   /** 取り消す操作を取り出す。なければ undefined */
@@ -70,4 +72,10 @@ export function historyFor(path: string): BoardHistory {
     histories.set(path, history)
   }
   return history
+}
+
+/** 外から（Claude などが）盤面ファイルを書き換えた 1 回を、⌘Z で戻せるように覚える。
+ * undo はそれを元に戻す編集（main が作る）。戻すものがなければ覚えない */
+export function recordExternalChange(path: string, undo: BoardEdit[]): void {
+  if (undo.length > 0) historyFor(path).record(Promise.resolve(undo))
 }

@@ -47,9 +47,9 @@ function run(
 }
 
 describe('formatEditReport', () => {
-  it('書いたか、変えたものの数、作ったもの（id と key）、触った所、点検を出す', () => {
+  it('書いたか、変えたものの数、作ったもの（id と key）、値を付けた枠、触った所、点検を出す', () => {
     const { before, after, plan } = run(
-      [frame('f', 0, 0, 340, 160), card('a', 40, 40), card('out', 0, 400)],
+      [frame('f', 0, 0, 340, 160), card('a', 40, 40), card('out', 0, 200)],
       [
         '{"op": "put", "in": "枠", "items": [{"text": "## 新しい", "key": "n"}]}',
         '{"op": "line", "from": "n", "to": "a"}'
@@ -63,8 +63,10 @@ describe('formatEditReport', () => {
         '作ったもの',
         '  new1  カード「## 新しい」  key: n',
         '  new2  線 カード new1（## 新しい） → カード a（## a）',
+        '並べ方の値を付けた枠（値どおりに並べ直した）',
+        '  枠「枠」 f  縦 1 列・間隔 40・余白 40',
         '触った所（盤面の一番上の枠ごと）：カード 2・枠 1',
-        '枠「枠」 f  縦 1 列',
+        '枠「枠」 f  縦 1 列・間隔 40・余白 40',
         '  a  ## a',
         '  new1  ## 新しい',
         '線',
@@ -73,6 +75,20 @@ describe('formatEditReport', () => {
         ''
       ].join('\n')
     )
+  })
+
+  it('並べ方の値の向きを変えた枠を出す', () => {
+    const { before, after, plan } = run(
+      [
+        { ...frame('f', 0, 0, 340, 160), layout: { flow: 'column', gap: 40, padding: 40 } },
+        card('a', 40, 40)
+      ],
+      '{"op": "put", "rightOf": "a", "items": [{"text": "## 右"}]}'
+    )
+    const report = formatEditReport(before, after, plan, 'written').split('\n')
+    expect(report).toContain('並べ方を変えた枠')
+    expect(report).toContain('  枠「枠」 f  横 1 行・間隔 40・余白 40')
+    expect(report).not.toContain('並べ方の値を付けた枠（値どおりに並べ直した）')
   })
 
   it('書かなかったわけを出し、前からの崩れは数だけ、新しい崩れは中身も出す', () => {

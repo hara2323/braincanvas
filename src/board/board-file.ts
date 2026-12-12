@@ -2,6 +2,7 @@
 
 import {
   isCanvasColor,
+  readFrameLayout,
   type Board,
   type BoardNode,
   type CanvasColor,
@@ -36,9 +37,22 @@ export function countUnreadNodes(source: string): number {
   return rawNodes.filter((node) => toNode(node).length === 0).length
 }
 
+/** 盤面ファイルの枠のうち、`"layout"`（並べ方）が読めないものの id（ファイルの並びの順）。
+ * JSON として読めなければ例外を投げる */
+export function findUnreadLayouts(source: string): string[] {
+  const json: unknown = JSON.parse(source)
+  const rawNodes = isObject(json) && Array.isArray(json.nodes) ? json.nodes : []
+  return rawNodes.flatMap((node) =>
+    isObject(node) && node.type === 'group' && readFrameLayout(node.layout) === 'unreadable'
+      ? [String(node.id)]
+      : []
+  )
+}
+
 /** 今扱うのはカード（text）と枠（group）だけ。それ以外の種類はまだ読まない。
  * 位置か大きさが書いていなければ、仮の値を入れて missing に印を付ける（アプリが決めて書き戻す）。
- * `"frame"`（入れる枠の id）は文字なら空でも読む（アプリが置いて消す。合わない id も消すため） */
+ * `"frame"`（入れる枠の id）は文字なら空でも読む（アプリが置いて消す。合わない id も消すため）。
+ * 枠の `"layout"`（並べ方）は、読めなければ持たない（ファイルには残る） */
 function toNode(value: unknown): BoardNode[] {
   if (!isObject(value)) return []
   const missing: MissingGeometry = {
@@ -59,7 +73,15 @@ function toNode(value: unknown): BoardNode[] {
     return [{ ...base, type: 'text', text: typeof value.text === 'string' ? value.text : '' }]
   }
   if (value.type === 'group') {
-    return [{ ...base, type: 'group', ...optional('label', toText(value.label)) }]
+    const layout = readFrameLayout(value.layout)
+    return [
+      {
+        ...base,
+        type: 'group',
+        ...optional('label', toText(value.label)),
+        ...optional('layout', layout === 'unreadable' ? undefined : layout)
+      }
+    ]
   }
   return []
 }

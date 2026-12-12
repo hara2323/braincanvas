@@ -8,15 +8,43 @@ import {
   useNodesState,
   useReactFlow,
   type ResizeParams,
-  type Viewport
+  type Viewport,
+  type XYPosition
 } from '@xyflow/react'
 import '@xyflow/react/style.css'
-import { BringToFront, LayerArrowDown, LayerArrowUp, SendToBack } from 'lucide-react'
+import {
+  BringToFront,
+  Grid2x2Check,
+  Grid2x2X,
+  LayerArrowDown,
+  LayerArrowUp,
+  SendToBack
+} from 'lucide-react'
 import { alignNodes, type AlignMode } from '../../board/align-nodes'
 import { changedIds } from '../../board/board-diff'
 import { createId, insertInStack, type BoardEdit, type Geometry } from '../../board/board-edit'
 import { parseBoard } from '../../board/board-file'
-import type { Board, CanvasColor, Line, LineEnd } from '../../board/board-model'
+import {
+  isFlowLayout,
+  type Board,
+  type CanvasColor,
+  type FrameLayout,
+  type Line,
+  type LineEnd
+} from '../../board/board-model'
+import {
+  followAdd,
+  followAutoLayout,
+  followDrop,
+  followFrameResize,
+  followRemove,
+  followResize,
+  framesFreedByMove,
+  freeLayoutEdits,
+  geometryEdits,
+  withFollowedGeometry,
+  type GeometryChanges
+} from '../../board/follow-layout'
 import BottomBar, { type BarSelection } from './BottomBar'
 import CardNode, { type CardFlowNode } from '../board-elements/CardNode'
 import FrameNode, {
@@ -25,6 +53,7 @@ import FrameNode, {
   type FrameFlowNode
 } from '../board-elements/FrameNode'
 import LineEdge, { type LineFlowEdge } from '../board-elements/LineEdge'
+import { recordExternalChange } from './board-history'
 import {
   FRAME_Z_INDEX,
   NEW_CARD_SIZE,
@@ -35,8 +64,11 @@ import {
   toFlowEdges,
   toFlowNodes,
   toGeometryEdit,
+  toLayoutBoard,
+  withBox,
   withGlow,
-  type BoardFlowNode
+  type BoardFlowNode,
+  type Box
 } from './board-flow'
 import { CardEditingContext } from '../board-elements/card-editing'
 import { FrameEditingContext } from '../board-elements/frame-editing'
@@ -56,6 +88,7 @@ import {
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,
+  ContextMenuSeparator,
   ContextMenuTrigger
 } from '../ui/ContextMenu'
 
@@ -103,6 +136,21 @@ function withColor(node: BoardFlowNode, color: CanvasColor | undefined): BoardFl
     : { ...node, data: { ...node.data, color } }
 }
 
+/** ids の枠の並べ方の値を layout にしたもの（ほかのノードはそのまま） */
+function withFrameLayout(
+  nodes: BoardFlowNode[],
+  ids: readonly string[],
+  layout: FrameLayout
+): BoardFlowNode[] {
+  if (ids.length === 0) return nodes
+  const frames = new Set(ids)
+  return nodes.map((node) =>
+    node.type === 'frame' && frames.has(node.id)
+      ? { ...node, data: { ...node.data, layout } }
+      : node
+  )
+}
+
 /** キャンバスの左上に出す知らせ。info は困りごとではない知らせ（赤くしない） */
 function Notice({
   children,
@@ -137,9 +185,11 @@ function BoardCanvas({ boardPath, viewports, active = true }: BoardCanvasProps):
     let cancelled = false
     window.braincanvas
       .readBoard(boardPath)
-      .then((source) => {
+      .then(({ text, undo }) => {
+        // タブが裏にあった間などに外から書き換えられていたら、それも ⌘Z の 1 回分として覚える
+        recordExternalChange(boardPath, undo)
         if (cancelled) return
-        const board = parseBoard(source)
+        const board = parseBoard(text)
         setLoaded({ path: boardPath, nodes: toFlowNodes(board), lines: board.edges })
         setFailedPath(null)
       })
@@ -215,6 +265,9 @@ function BoardView({
   const [editingFrameId, setEditingFrameId] = useState<string | null>(null)
   // 足したばかりで、まだ書き終えていないカード。空のまま書き終えたら消す
   const justAddedId = useRef<string | null>(null)
+  // 値のある枠に足して並べ直したカードの、並べ直しで動いたノードの足す前の位置と大きさ。
+  // 空のまま書き終えて消すときに、並べ直した分も戻す
+  const addedRestore = useRef(new Map<string, GeometryChanges>())
   const { screenToFlowPosition, deleteElements, getNodes, getViewport } = useReactFlow<
     BoardFlowNode,
     LineFlowEdge
@@ -273,15 +326,17 @@ function BoardView({
     setLines(board.edges)
     keepLinesSelected(new Set(board.edges.map((line) => line.id)))
   }
-  // 盤面をファイルから読み直して出し直す（取り消し・やり直しの後）
+  // 盤面をファイルから読み直して出し直す（取り消し・やり直しの後）。その間に外から書き換えられていたら覚える
   const reload = async (): Promise<void> => {
     if (path === null) return
-    showBoard(parseBoard(await window.braincanvas.readBoard(path)))
+    const { text, undo } = await window.braincanvas.readBoard(path)
+    recordExternalChange(path, undo)
+    showBoard(parseBoard(text))
   }
 
-  // ⌘Z で取り消し、⇧⌘Z でやり直す。戻したらファイルを読み直して出し直す。
-  // 自分の操作の後に外から変わった所は戻さず、しばらく知らせる
-  const { keptExternal } = useUndoRedo({
+  // ⌘Z で取り消し、⇧⌘Z でやり直す（自分の操作と、外からの書き換え）。戻したらファイルを読み直して出し直す。
+  // 戻す操作の後に変わった所は戻さず、しばらく知らせる
+  const { keptLater } = useUndoRedo({
     active,
     history,
     saveEdits,
@@ -302,33 +357,92 @@ function BoardView({
     showExternalBoard
   )
 
-  // ノードの大きさを変え終えたら、位置と大きさを保存する
+  // 並べ方の値に従って並べ直すときに渡す、今の盤面（React Flow が持つ今の位置と大きさ）
+  const layoutBoard = useCallback((): Board => toLayoutBoard(getNodes()), [getNodes])
+  // 並べ直した結果を画面に出す。reset は、並べ直しの結果にはないが、元の位置と大きさに戻すノード
+  const showChanges = useCallback(
+    (changes: GeometryChanges, reset?: ReadonlyMap<string, Box>) => {
+      setNodes((current) =>
+        current.map((node) => {
+          const box = changes.get(node.id) ?? reset?.get(node.id)
+          return box === undefined ? node : withBox(node, box)
+        })
+      )
+    },
+    [setNodes]
+  )
+
+  // 大きさを変え始めたときの盤面（並べ方の値に従って並べ直すのに使う）
+  const resizeBefore = useRef<Board | null>(null)
+  // ノードの大きさを変え終えたら、位置と大きさを保存する。値のある枠の中のものなら、
+  // 新しい大きさで値どおりに並べ直してから保存する。値のある枠そのものの幅を変えたら、
+  // 幅に合う列の数（1 列なら縦 1 列。縦 1 列を広げたら列ごとに積む、横 1 行を狭めたら格子）にして並べ直す
+  // （大きさは中身で決まる）。どれも ⌘Z 1 回で戻る
   const geometryEditing = useMemo(
     () => ({
-      start: startInteraction,
+      start: () => {
+        startInteraction()
+        resizeBefore.current = layoutBoard()
+      },
       save: (id: string, geometry: ResizeParams) => {
-        saveStep([{ type: 'set-geometry', id, ...geometry }])
+        const before = resizeBefore.current
+        resizeBefore.current = null
+        const frame = before === null ? null : followFrameResize(before, id, geometry)
+        const changes =
+          frame?.changes ?? (before === null ? null : followResize(before, id, geometry))
+        if (before === null || changes === null) {
+          saveStep([{ type: 'set-geometry', id, ...geometry }])
+        } else {
+          const layout = frame?.layout
+          if (layout !== undefined) setNodes((current) => withFrameLayout(current, [id], layout))
+          // 大きさが変わらなかったときは、つまんで動いた位置と大きさも元に戻す
+          const was = before.nodes.find((node) => node.id === id)
+          showChanges(changes, was === undefined ? undefined : new Map([[id, was]]))
+          saveStep([
+            ...(layout === undefined ? [] : [{ type: 'set-frame-layout' as const, id, layout }]),
+            ...geometryEdits(changes)
+          ])
+        }
         endInteraction()
       }
     }),
-    [saveStep, startInteraction, endInteraction]
+    [saveStep, startInteraction, endInteraction, layoutBoard, showChanges, setNodes]
   )
 
   // 足したノードと線を画面に出して、足したものだけを選び、自分の操作として保存する。
-  // ノードは重なりの順の決まりどおりに入れる（枠は最後の枠のすぐ後、カードは末尾）
+  // ノードは重なりの順の決まりどおりに入れる（枠は最後の枠のすぐ後、カードは末尾）。
+  // at（足した所。盤面の座標）が値のある枠の中なら、その位置の順で並びに入れて値どおりに並べ直す（⌘Z 1 回で戻る）。
+  // 並べ直したら、並べ直しで動いた今あるノードの、足す前の位置と大きさを返す
   const addElements = (
     addedNodes: BoardFlowNode[],
     addedLines: Line[],
     edits: BoardEdit[],
-    key?: string
-  ): void => {
-    setNodes((current) => insertInStack(current, addedNodes, isFrameNode))
+    key?: string,
+    at?: XYPosition
+  ): GeometryChanges | null => {
+    const before = layoutBoard()
+    const changes =
+      at === undefined || addedNodes.length === 0
+        ? null
+        : followAdd(before, addedNodes.map(toBoardNode), at)
+    const shownNodes =
+      changes === null
+        ? addedNodes
+        : addedNodes.map((node) => {
+            const box = changes.get(node.id)
+            return box === undefined ? node : withBox(node, box)
+          })
+    if (changes !== null) showChanges(changes)
+    setNodes((current) => insertInStack(current, shownNodes, isFrameNode))
     setLines((current) => [...current, ...addedLines])
     selectOnly(
       addedNodes.map((node) => node.id),
       addedLines.map((line) => line.id)
     )
-    saveStep(edits, key)
+    saveStep(changes === null ? edits : withFollowedGeometry(edits, changes), key)
+    return changes === null
+      ? null
+      : new Map(before.nodes.filter((node) => changes.has(node.id)).map((node) => [node.id, node]))
   }
 
   // 画面の座標（client）を真ん中にして空のカードを足し、そのまま書き始める。足したカードは一番上に出る。
@@ -347,12 +461,14 @@ function BoardView({
       ...NEW_CARD_SIZE,
       data: { text: '' }
     }
-    addElements(
+    const restore = addElements(
       [card],
       [],
       [{ type: 'add-card', id, text: '', ...card.position, ...NEW_CARD_SIZE }],
-      addedKey(id)
+      addedKey(id),
+      center
     )
+    if (restore !== null) addedRestore.current.set(id, restore)
     setEditingId(id)
     justAddedId.current = id
   }
@@ -364,10 +480,18 @@ function BoardView({
       setEditingId((current) => (current === id ? null : current))
       const justAdded = justAddedId.current === id
       if (justAdded) justAddedId.current = null
+      const restore = addedRestore.current.get(id)
+      addedRestore.current.delete(id)
       if (justAdded && (text ?? '').trim() === '') {
         setNodes((current) => current.filter((node) => node.id !== id))
         // 足したことも取り消しの記録に残さない
-        history?.forgetLast(addedKey(id))
+        const undo = history?.forgetLast(addedKey(id))
+        if (restore !== undefined && undo !== undefined) {
+          // 値のある枠に足して並べ直していたら、足したときの取り消しを当て、並べ直した分も足す前に戻す
+          showChanges(restore)
+          void undo.then((edits) => save(edits))
+          return
+        }
         void save([{ type: 'remove-node', id }])
         return
       }
@@ -380,7 +504,7 @@ function BoardView({
       const undo = save([{ type: 'set-text', id, text }])
       if (!(justAdded && history?.mergeIntoLast(addedKey(id), undo))) history?.record(undo)
     },
-    [history, save, setNodes]
+    [history, save, setNodes, showChanges]
   )
   const cardEditing = useMemo(
     () => ({ editingId, finish: finishEditing }),
@@ -409,7 +533,8 @@ function BoardView({
       [frame],
       [],
       [{ type: 'add-frame', id, label: '', ...frame.position, ...NEW_FRAME_SIZE }],
-      addedKey(id)
+      addedKey(id),
+      center
     )
     setEditingFrameId(id)
   }
@@ -441,17 +566,47 @@ function BoardView({
     [editingFrameId, finishFrameLabel]
   )
 
-  // 枠を動かすときは、中にすっかり入っているノードも一緒に動かす。
-  // ドラッグを離したら、動かしたノード（複数のときは全部。枠の中のノードも）の位置を保存する
-  const frameDrag = useFrameDrag(nodes, setNodes, (moved) => saveStep(moved.map(toGeometryEdit)))
+  // ドラッグを始めたときの盤面と、離したときのポインタの位置（盤面の座標）。並べ方の値に従って並べ直すのに使う
+  const dragBefore = useRef<Board | null>(null)
+  const dropPoint = useRef<XYPosition | null>(null)
+  // ドラッグを離したら、動かしたノード（複数のときは全部。枠の中のノードも）の位置を保存する。
+  // 値のある枠に入れたか、値のある枠から抜いたときは、値どおりに並べ直してから保存する（⌘Z 1 回で戻る）
+  const onDragged = (moved: BoardFlowNode[]): void => {
+    const before = dragBefore.current
+    const point = dropPoint.current
+    dragBefore.current = null
+    dropPoint.current = null
+    const changes =
+      before === null || point === null
+        ? null
+        : followDrop(before, new Map(moved.map((node) => [node.id, node.position])), point)
+    if (before === null || changes === null) {
+      saveStep(moved.map(toGeometryEdit))
+      return
+    }
+    // 動かしたもので並べ直しの結果にないもの（同じ順の所に落としたもの）は、動かす前の位置に戻す
+    const beforeBoxes = new Map(before.nodes.map((node) => [node.id, node]))
+    const reset = new Map(
+      moved.flatMap((node) => {
+        const box = beforeBoxes.get(node.id)
+        return box === undefined ? [] : [[node.id, box] as const]
+      })
+    )
+    showChanges(changes, reset)
+    saveStep(geometryEdits(changes))
+  }
+  // 枠を動かすときは、中にすっかり入っているノードも一緒に動かす
+  const frameDrag = useFrameDrag(nodes, setNodes, onDragged)
   // ドラッグ（ノードでも、選んだもの全体の四角でも）。外からの変更は、離して保存を頼んだ後に出す
   const drag = {
     start: (dragged: BoardFlowNode[]) => {
       startInteraction()
+      dragBefore.current = layoutBoard()
       frameDrag.start(dragged)
     },
     move: frameDrag.move,
-    finish: (dragged: BoardFlowNode[]) => {
+    finish: (dragged: BoardFlowNode[], pointer: { clientX: number; clientY: number }) => {
+      dropPoint.current = screenToFlowPosition({ x: pointer.clientX, y: pointer.clientY })
       frameDrag.finish(dragged)
       endInteraction()
     }
@@ -520,20 +675,24 @@ function BoardView({
     ])
   }
 
-  // 選んでいるカード・枠を揃え、自分の操作として保存する。動いた枠の中のものも一緒に動かす
+  // 選んでいるカード・枠を揃え、自分の操作として保存する。動いた枠の中のものも一緒に動かす。
+  // 値のある枠の中のものが動いたら、その枠を自由な置き方の値に切り替える（揃えた位置は値どおりの並びでは表せないため。
+  // 並べ直すと揃えたのが戻ってしまう）。⌘Z 1 回で戻る
   const alignSelection = (mode: AlignMode): void => {
     const selectedIds = new Set(selectedNodes.map((node) => node.id))
     const others = nodes.filter((node) => !selectedIds.has(node.id))
     const moved = alignNodes(selectedNodes.map(toAlignNode), others.map(toAlignNode), mode)
     if (moved.size === 0) return
+    const freed = framesFreedByMove(toLayoutBoard(nodes), new Set(moved.keys()))
     const withMoved = (node: BoardFlowNode): BoardFlowNode => {
       const position = moved.get(node.id)
       return position === undefined ? node : { ...node, position }
     }
-    setNodes((current) => current.map(withMoved))
-    saveStep(
-      nodes.filter((node) => moved.has(node.id)).map((node) => toGeometryEdit(withMoved(node)))
-    )
+    setNodes((current) => withFrameLayout(current.map(withMoved), freed, { flow: 'free' }))
+    saveStep([
+      ...freeLayoutEdits(freed),
+      ...nodes.filter((node) => moved.has(node.id)).map((node) => toGeometryEdit(withMoved(node)))
+    ])
   }
 
   // 選んでいるもの全部を消す。消すと React Flow から onDelete に届く
@@ -546,6 +705,31 @@ function BoardView({
 
   // カードと枠の右クリックのメニュー（重なりの順）
   const orderMenu = useNodeOrderMenu(selectedNodes, selectOnly, setNodes, saveStep)
+
+  // 右クリックした枠 1 つ（カードや、いくつも選んでいるときは undefined）。並べ方の付け外しのメニューに使う
+  const menuFrame =
+    orderMenu.menuNodeIds.length === 1
+      ? nodes.find((node) => node.id === orderMenu.menuNodeIds[0] && node.type === 'frame')
+      : undefined
+  const menuFrameFlows = menuFrame?.type === 'frame' && isFlowLayout(menuFrame.data.layout)
+
+  // 右クリックの「自動で並べるのをやめる」：枠を自由な置き方の値にする（今あるものは動かさない）。⌘Z 1 回で戻る
+  const stopAutoLayout = (id: string): void => {
+    setNodes((current) => withFrameLayout(current, [id], { flow: 'free' }))
+    saveStep(freeLayoutEdits([id]))
+  }
+
+  // 右クリックの「自動で並べる」：枠に並べる値を付けて並べ直す（向きは中身の並びと幅から決める）。⌘Z 1 回で戻る
+  const startAutoLayout = (id: string): void => {
+    const auto = followAutoLayout(layoutBoard(), id)
+    if (auto === null) return
+    setNodes((current) => withFrameLayout(current, [id], auto.layout))
+    showChanges(auto.changes)
+    saveStep([
+      { type: 'set-frame-layout', id, layout: auto.layout },
+      ...geometryEdits(auto.changes)
+    ])
+  }
 
   // ⌘C・⌘X・⌘V。貼る場所に使うため、マウスの位置を覚える
   const pointerTracking = useBoardClipboard({
@@ -560,7 +744,8 @@ function BoardView({
   })
 
   // ノードや線が消えたら、ファイルからも消す。枠を消しても中のノードは残す。
-  // 消したノードにつながる線は、ノードと一緒に消える
+  // 消したノードにつながる線は、ノードと一緒に消える。
+  // 値のある枠の中のものを消したら、その枠を詰めて値どおりに並べ直す（⌘Z 1 回で戻る）
   const onDelete = ({
     nodes: deletedNodes,
     edges: deletedEdges
@@ -571,13 +756,23 @@ function BoardView({
     const nodeIds = new Set(deletedNodes.map((node) => node.id))
     const lineIds = new Set(deletedEdges.map((edge) => edge.id))
     const attached = (line: Line): boolean => nodeIds.has(line.fromNode) || nodeIds.has(line.toNode)
+    // 消す前の盤面（React Flow がもう消したノードを外していても、消したノードを足して組む）
+    const shown = getNodes()
+    const shownIds = new Set(shown.map((node) => node.id))
+    const before = toLayoutBoard([
+      ...shown,
+      ...deletedNodes.filter((node) => !shownIds.has(node.id))
+    ])
+    const changes = nodeIds.size === 0 ? null : followRemove(before, [...nodeIds])
+    if (changes !== null) showChanges(changes)
     setLines((current) => current.filter((line) => !lineIds.has(line.id) && !attached(line)))
     clearLineSelection()
     saveStep([
       ...[...nodeIds].map((id): BoardEdit => ({ type: 'remove-node', id })),
       ...lines
         .filter((line) => lineIds.has(line.id) && !attached(line))
-        .map((line): BoardEdit => ({ type: 'remove-line', id: line.id }))
+        .map((line): BoardEdit => ({ type: 'remove-line', id: line.id })),
+      ...(changes === null ? [] : geometryEdits(changes))
     ])
   }
 
@@ -600,11 +795,16 @@ function BoardView({
                   // 枠を動かすときは、中にすっかり入っているノードも一緒に動かす
                   onNodeDragStart={(_event, _node, dragged) => drag.start(dragged)}
                   onNodeDrag={(_event, _node, dragged) => drag.move(dragged)}
-                  onNodeDragStop={(_event, _node, dragged) => drag.finish(dragged)}
+                  onNodeDragStop={(event, _node, dragged) =>
+                    drag.finish(
+                      dragged,
+                      event instanceof MouseEvent ? event : event.changedTouches[0]
+                    )
+                  }
                   // 四角で選んだあとは、選んだもの全体を囲む四角をつまんで動かす。ノードを動かすときと同じに扱う
                   onSelectionDragStart={(_event, dragged) => drag.start(dragged)}
                   onSelectionDrag={(_event, dragged) => drag.move(dragged)}
-                  onSelectionDragStop={(_event, dragged) => drag.finish(dragged)}
+                  onSelectionDragStop={(event, dragged) => drag.finish(dragged, event)}
                   // 四角で選び終えたら、両端とも選んだノードにある線を選ぶ
                   onSelectionStart={onSelectionStart}
                   onSelectionEnd={onSelectionEnd}
@@ -708,16 +908,29 @@ function BoardView({
                   <SendToBack />
                   最背面へ
                 </ContextMenuItem>
+                {menuFrame !== undefined && <ContextMenuSeparator />}
+                {menuFrame !== undefined &&
+                  (menuFrameFlows ? (
+                    <ContextMenuItem onClick={() => stopAutoLayout(menuFrame.id)}>
+                      <Grid2x2X />
+                      自動で並べるのをやめる
+                    </ContextMenuItem>
+                  ) : (
+                    <ContextMenuItem onClick={() => startAutoLayout(menuFrame.id)}>
+                      <Grid2x2Check />
+                      自動で並べる
+                    </ContextMenuItem>
+                  ))}
               </ContextMenuContent>
             </ContextMenu>
           </FrameEditingContext>
         </LineEditingContext>
       </CardEditingContext>
-      {(saveFailed || unreadable || keptExternal) && (
+      {(saveFailed || unreadable || keptLater) && (
         <div className="absolute top-3 left-3 flex flex-col items-start gap-1">
           {saveFailed && <Notice>保存できませんでした</Notice>}
           {unreadable && <Notice>外からの変更を読めませんでした</Notice>}
-          {keptExternal && <Notice info>外から変わった所は戻しませんでした</Notice>}
+          {keptLater && <Notice info>後から変わった所は戻しませんでした</Notice>}
         </div>
       )}
     </SaveGeometryContext>

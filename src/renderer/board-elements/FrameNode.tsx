@@ -1,5 +1,5 @@
 import { useContext, useEffect, useRef } from 'react'
-import type { MissingGeometry } from '../../board/board-model'
+import type { FrameLayout, MissingGeometry } from '../../board/board-model'
 import { NodeResizer, type Node, type NodeProps } from '@xyflow/react'
 import SideHandles from './SideHandles'
 import { toCssColor, toTint } from './canvas-color'
@@ -9,7 +9,14 @@ import { SaveGeometryContext } from './geometry-save'
 /** 枠。color は盤面の色（プリセットか "#RRGGBB"）。missing と frame はカードと同じ
  * （枠の中に枠を入れるのはまだ扱わないので、枠の frame はアプリが消すだけ） */
 export type FrameFlowNode = Node<
-  { label?: string; color?: string; missing?: MissingGeometry; frame?: string },
+  {
+    label?: string
+    color?: string
+    missing?: MissingGeometry
+    frame?: string
+    // 並べ方（今は出さずに持つだけ。コピーで写すため）
+    layout?: FrameLayout
+  },
   'frame'
 >
 
@@ -56,6 +63,7 @@ function NameEditor({ label, onFinish }: NameEditorProps): React.JSX.Element {
 
 // キャンバスの上の枠。名前は枠の左上の外に出す。名前のない枠は、選んでいる間だけ「名前なし」を薄く出す。
 // 名前の上をダブルクリックすると名前を書く。選んでいる間は、縁をつまんで大きさを変えられる
+// （並べる値のある枠の幅を変えると、アプリが幅に合う列の数に並べ直す。大きさは中身で決まる）
 function FrameNode({ id, data, selected }: NodeProps<FrameFlowNode>): React.JSX.Element {
   const geometry = useContext(SaveGeometryContext)
   const editing = useContext(FrameEditingContext)

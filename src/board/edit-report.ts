@@ -1,8 +1,17 @@
 // `braincanvas edit` の結果を文にする。Claude が outline を読み直さずに、何が変わり、作ったものの id が何かを知るため。
-// 出すもの：書いたか、変えたものの数、作ったもの（id と key）、触った所の outline、新しくできた置き方の崩れ
+// 出すもの：書いたか、変えたものの数、作ったもの（id と key）、並べ方の値を付けた・変えた枠、触った所の outline、
+// 新しくできた置き方の崩れ
 
-import type { Board } from './board-model'
-import { describeProblem, formatOutline, problemCounts, problemKey } from './board-outline'
+import { sameJson } from './board-edit'
+import type { Board, Frame } from './board-model'
+import {
+  describeLayout,
+  describeProblem,
+  formatOutline,
+  frameName,
+  problemCounts,
+  problemKey
+} from './board-outline'
 import { findLayoutProblems } from './board-tree'
 import type { CreatedItem, EditPlan } from './edit-plan'
 
@@ -31,6 +40,7 @@ export function formatEditReport(
     out.push('作ったもの')
     for (const item of plan.created) out.push(INDENT + describeCreated(item))
   }
+  out.push(...layoutLines(before, after))
   if (plan.touched.size > 0) {
     const outline = formatOutline(after, { focus: plan.touched, checks: false })
     if (outline.ok) out.push(outline.text.trimEnd())
@@ -55,6 +65,8 @@ function summarize(plan: EditPlan): string {
     ['文を変えたカード', counts.texts],
     ['色を変えたもの', counts.colors],
     ['名前を変えた枠', counts.renames],
+    ['大きさを変えたもの', counts.resized],
+    ['揃えたもの', counts.aligned],
     ['ずらしたか大きさを合わせたもの', counts.reflowed]
   ]
   return parts
@@ -72,6 +84,30 @@ function describeCreated(item: CreatedItem): string {
         ? `線 ${item.name}`
         : item.name
   return `${item.id}  ${name}${item.key === undefined ? '' : `  key: ${item.key}`}`
+}
+
+/** 前からある枠のうち、並べ方の値を付けたもの（値どおりに並べ直した）と、値を変えたもの */
+function layoutLines(before: Board, after: Board): string[] {
+  const frames = (board: Board): Map<string, Frame> =>
+    new Map(
+      board.nodes.flatMap((node): [string, Frame][] =>
+        node.type === 'group' ? [[node.id, node]] : []
+      )
+    )
+  const old = frames(before)
+  const added: string[] = []
+  const changed: string[] = []
+  for (const frame of frames(after).values()) {
+    const previous = old.get(frame.id)
+    if (previous === undefined || frame.layout === undefined) continue
+    const line = `${INDENT}${frameName(frame)} ${frame.id}  ${describeLayout(frame.layout)}`
+    if (previous.layout === undefined) added.push(line)
+    else if (!sameJson(previous.layout, frame.layout)) changed.push(line)
+  }
+  return [
+    ...(added.length === 0 ? [] : ['並べ方の値を付けた枠（値どおりに並べ直した）', ...added]),
+    ...(changed.length === 0 ? [] : ['並べ方を変えた枠', ...changed])
+  ]
 }
 
 /** 当てた後の盤面全体の点検。当てる前からあった崩れは数だけ出す */

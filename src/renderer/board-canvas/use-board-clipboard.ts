@@ -19,8 +19,15 @@ interface BoardClipboardOptions {
   flowRef: RefObject<HTMLDivElement | null>
   /** 盤面の中で使っている id（ノードと線）。貼るものに重ならない id を付けるのに使う */
   usedIds: () => Set<string>
-  /** 貼ったものを画面に出して、それだけを選び、保存する */
-  addElements: (addedNodes: BoardFlowNode[], addedLines: Line[], edits: BoardEdit[]) => void
+  /** 貼ったものを画面に出して、それだけを選び、保存する。at（貼った真ん中。盤面の座標）が値のある枠の中なら、
+   * その位置の順で並びに入れる */
+  addElements: (
+    addedNodes: BoardFlowNode[],
+    addedLines: Line[],
+    edits: BoardEdit[],
+    key: string | undefined,
+    at: XYPosition
+  ) => unknown
 }
 
 interface PointerTracking {
@@ -78,8 +85,9 @@ export function useBoardClipboard({
     event.preventDefault()
     const box = flow.getBoundingClientRect()
     const at = pointer.current ?? { x: box.left + box.width / 2, y: box.top + box.height / 2 }
-    const placed = placeCopy(copy, screenToFlowPosition(at), usedIds())
-    addElements(toFlowNodes(placed), placed.edges, pasteEdits(placed))
+    const center = screenToFlowPosition(at)
+    const placed = placeCopy(copy, center, usedIds())
+    addElements(toFlowNodes(placed), placed.edges, pasteEdits(placed), undefined, center)
   })
   useEffect(() => {
     if (!active) return

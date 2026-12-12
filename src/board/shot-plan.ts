@@ -5,7 +5,14 @@
 
 import type { Geometry } from './board-edit'
 import type { Board, BoardNode, Frame } from './board-model'
-import { byReadingOrder, findFrame, isInside, stackOrder } from './board-tree'
+import {
+  buildTree,
+  byReadingOrder,
+  findFrame,
+  isInside,
+  isTreeFrame,
+  stackOrder
+} from './board-tree'
 
 /** 撮る倍率。カードの見出しと補足の文を Claude が読める大きさ（2026-12-11 に本物の盤面で確かめた） */
 export const SHOT_SCALE = 0.5
@@ -225,6 +232,40 @@ export function describeRegion(region: ShotRegion): string {
   }
 }
 
+/** 枠 1 つを撮る範囲。分けたときは、枠の全体図を先頭につける */
+function frameRegions(
+  frame: Frame,
+  placed: readonly BoardNode[],
+  order: Map<string, number>
+): ShotRegion[] {
+  const bounds = boundsWithMargin([frame])
+  const regions = shootFrame(frame, placed, order)
+  const overview =
+    regions.length > 1
+      ? [region(bounds, fittingScale(bounds), { kind: 'overview', frame: frameRef(frame) })]
+      : []
+  return [...overview, ...regions]
+}
+
+/** `braincanvas edit --shot` で撮る範囲：触ったもの（touched）を含む一番上の枠ごと。
+ * 触ったものに、枠に入っていない一番上のカードがあれば、盤面全体（planShots と同じ）。触ったものがなければ撮らない */
+export function planEditShots(board: Board, touched: ReadonlySet<string>): ShotPlanResult {
+  const tree = buildTree(board)
+  const ids = (item: (typeof tree.items)[number]): string[] =>
+    isTreeFrame(item) ? [item.node.id, ...item.children.flatMap(ids)] : [item.node.id]
+  const roots = tree.items.filter((item) => ids(item).some((id) => touched.has(id)))
+  if (roots.some((item) => !isTreeFrame(item))) return planShots(board)
+  const placed = board.nodes.filter((node) => node.missing === undefined)
+  const order = stackOrder(board)
+  return {
+    ok: true,
+    plan: {
+      regions: roots.filter(isTreeFrame).flatMap((item) => frameRegions(item.node, placed, order)),
+      unplaced: board.nodes.length - placed.length
+    }
+  }
+}
+
 /** 盤面を撮る範囲を決める。frame（枠の名前か id）を渡せば、その枠だけを撮る。
  * 位置か大きさが書いていないノードは写さず、数だけを返す */
 export function planShots(board: Board, options: { frame?: string } = {}): ShotPlanResult {
@@ -240,14 +281,7 @@ export function planShots(board: Board, options: { frame?: string } = {}): ShotP
     if (frame.missing !== undefined) {
       return { ok: false, error: `枠「${name}」はまだ置かれていません（アプリで開くと置かれます）` }
     }
-    const bounds = boundsWithMargin([frame])
-    const regions = shootFrame(frame, placed, order)
-    // 分けたときは、枠の全体図を先頭につける
-    const overview =
-      regions.length > 1
-        ? [region(bounds, fittingScale(bounds), { kind: 'overview', frame: frameRef(frame) })]
-        : []
-    return { ok: true, plan: { regions: [...overview, ...regions], unplaced } }
+    return { ok: true, plan: { regions: frameRegions(frame, placed, order), unplaced } }
   }
 
   if (placed.length === 0) {

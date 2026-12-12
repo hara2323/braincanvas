@@ -48,6 +48,19 @@ describe('readCommandArgs', () => {
     })
   })
 
+  it('edit：--shot は画像を書くフォルダをとる', () => {
+    expect(
+      readCommandArgs(argv('edit', '/b/x.canvas', '--dry-run', '--shot', '/tmp/shots'), true)
+    ).toEqual({
+      ok: true,
+      request: { command: 'edit', board: '/b/x.canvas', dryRun: true, shot: '/tmp/shots' }
+    })
+    expect(readCommandArgs(argv('edit', '/b/x.canvas', '--shot'), true)).toEqual({
+      ok: false,
+      error: '--shot の後に値がありません'
+    })
+  })
+
   it('-h・--help がどこかにあれば、ほかの引数は見ずに、そのコマンドの書き方を出す頼みにする', () => {
     expect(readCommandArgs(argv('edit', '--help'), true)).toEqual({ ok: true, help: 'edit' })
     expect(readCommandArgs(argv('outline', '-h'), true)).toEqual({ ok: true, help: 'outline' })

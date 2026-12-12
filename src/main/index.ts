@@ -127,7 +127,10 @@ function runCommand(request: CommandRequest): void {
       void runOutline(request)
       return
     case 'edit':
-      void runEdit(request, (width, height) => openCommandWindow('measure', width, height))
+      void runEdit(request, {
+        measure: (width, height) => openCommandWindow('measure', width, height),
+        shot: (width, height) => openCommandWindow('shot', width, height)
+      })
       return
   }
 }

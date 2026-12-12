@@ -22,12 +22,14 @@ export interface OutlineRequest {
   text: boolean
 }
 
-/** 操作をまとめて盤面に当てる頼み。`braincanvas edit <盤面ファイル> [--dry-run]`。操作は標準入力で受け取る */
+/** 操作をまとめて盤面に当てる頼み。`braincanvas edit <盤面ファイル> [--dry-run] [--shot <フォルダ>]`。操作は標準入力で受け取る */
 export interface EditRequest {
   command: 'edit'
   board: string
   /** 書かずに、書くとどうなるかだけを出すか */
   dryRun: boolean
+  /** 書いた後（dryRun なら書くとなる）の盤面の、触った所を撮って画像を書くフォルダ。なければ撮らない */
+  shot?: string
 }
 
 export type CommandRequest = ShotRequest | OutlineRequest | EditRequest
@@ -44,7 +46,7 @@ export type CommandArgs =
 export const VALUE_OPTIONS: Record<CommandName, readonly string[]> = {
   shot: ['--frame', '--out'],
   outline: ['--frame'],
-  edit: []
+  edit: ['--shot']
 }
 
 /** コマンドごとの、値をとらないオプション */
@@ -126,6 +128,14 @@ export function readCommandArgs(argv: readonly string[], defaultApp: boolean): C
         }
       }
     case 'edit':
-      return { ok: true, request: { command: 'edit', board, dryRun: flags.has('--dry-run') } }
+      return {
+        ok: true,
+        request: {
+          command: 'edit',
+          board,
+          dryRun: flags.has('--dry-run'),
+          ...optional('shot', '--shot')
+        }
+      }
   }
 }

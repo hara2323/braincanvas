@@ -56,13 +56,17 @@ export function followDrop(
   if (kind === undefined && !units.some((id) => inFlowFrame(layout, id))) return null
   // 入れる順番は、抜く前の位置で決める（抜いて詰まった後の位置と比べると、少し動かしただけで並べ替わるため）
   const start = kind === undefined ? 0 : indexAt(layout, target, point, kind, skip)
+  // 落とす先の枠の、抜く前の位置（抜いて詰めると、落とす先の枠も一緒に動くことがある）
+  const anchor = topLeft(layout, target)
 
   for (const id of units) takeOut(layout, id)
   if (kind === undefined) {
-    // 値のない所へ落としたものは、落とした位置のまま
+    // 値のない所へ落としたものは、落とした位置のまま。ただし抜いて詰めたときに落とす先の枠が動いたら、
+    // 同じだけずらす（動く前の位置に置くと、落とす先の枠にも抜いた枠にも入らないため）
+    const now = topLeft(layout, target)
     for (const id of units) {
       const at = moved.get(id)!
-      layout.moveTo(id, at.x, at.y)
+      layout.moveTo(id, at.x + now.x - anchor.x, at.y + now.y - anchor.y)
     }
   } else {
     // 並びには、落とした位置の順（並びの向きの真ん中の順。格子は読む順）に入れる
@@ -260,6 +264,12 @@ function frameAt(layout: FlowLayout, point: Point, skip: ReadonlySet<string>): C
     if (hits.length === 0) return container
     container = hits.reduce((best, node) => (area(node) < area(best) ? node : best)).id
   }
+}
+
+/** 入れ物の今の左上（盤面の一番上は動かないので原点） */
+function topLeft(layout: FlowLayout, container: ContainerId): Point {
+  const node = container === undefined ? undefined : layout.node(container)
+  return node === undefined ? { x: 0, y: 0 } : { x: node.x, y: node.y }
 }
 
 /** 入れ物が並べる値のある枠なら、並びの種類（横 1 行なら x、縦 1 列なら y、格子なら grid、列ごとに積むなら stacks）。

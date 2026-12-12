@@ -130,6 +130,42 @@ describe('followDrop：ドラッグを離したとき', () => {
     expect(moved.V).toEqual([0, 0, 340, 320])
   })
 
+  it('同じ値のある枠の中の値のない枠へ入れると、抜いて詰めて枠が動いた分だけずらして置く', () => {
+    // 値のある縦 1 列の枠 A：カード c1 と、値のない枠 B（中にカード b1）。c1 を B の下の空いた所へ落とす
+    const nested = board(
+      frame('A', 0, 0, 420, 520, COLUMN),
+      card('c1', 40, 40),
+      frame('B', 40, 180, 340, 300),
+      card('b1', 80, 220)
+    )
+    const changes = followDrop(nested, new Map([['c1', { x: 80, y: 340 }]]), { x: 200, y: 390 })
+    // c1 を抜いて詰めると B は 140 上がるので、c1 も 140 上げて B の中に置く
+    expect(boxes(changes)).toEqual({
+      c1: [80, 200, 260, 100],
+      B: [40, 40, 340, 300],
+      b1: [80, 80, 260, 100],
+      A: [0, 0, 420, 380]
+    })
+  })
+
+  it('外側の値のある枠を並べ直して、別の枠の中の値のない枠が動いたときも、その分だけずらして置く', () => {
+    // 値のある縦 1 列の枠 W：値のある枠 V（カード a・b）と、値のある枠 U（中に値のない枠 G、その中にカード g1）
+    const nested = board(
+      frame('W', 0, 0, 500, 820, COLUMN),
+      frame('V', 40, 40, 340, 320, COLUMN),
+      card('a', 80, 80),
+      card('b', 80, 220),
+      frame('U', 40, 400, 420, 380, COLUMN),
+      frame('G', 80, 440, 340, 300),
+      card('g1', 120, 480)
+    )
+    const changes = followDrop(nested, new Map([['a', { x: 120, y: 620 }]]), { x: 200, y: 650 })
+    // a を抜いて V が 140 縮むと、W の中の U と、その中の G も 140 上がる
+    const moved = boxes(changes)
+    expect(moved.G).toEqual([80, 300, 340, 300])
+    expect(moved.a).toEqual([120, 480, 260, 100])
+  })
+
   it('値のある枠に関わらない動きには何もしない', () => {
     expect(followDrop(column(), new Map([['n', { x: 800, y: 0 }]]), { x: 900, y: 30 })).toBeNull()
   })

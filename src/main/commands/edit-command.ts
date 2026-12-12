@@ -12,7 +12,8 @@ import { withBoardLock } from './board-lock'
 import type { EditRequest } from './command-args'
 import { finishCommand } from './command-output'
 import { measureCards } from './measure-cards'
-import { makeShotFolder, shotLines, takeShots } from './shot-command'
+import { shotLines, takeShots } from './shot-command'
+import { makeShotFolder, removeOldShots } from './shot-folder'
 
 /** 窓を出さずに作る窓。measure はカードの高さを測る画面、shot は盤面を撮る画面を読み込み始める */
 export interface EditWindows {
@@ -83,8 +84,8 @@ export async function runEdit(request: EditRequest, windows: EditWindows): Promi
     const after = parseBoard(text)
     const report = formatEditReport(board, after, planned.plan, outcome)
     const lines = [`盤面: ${boardPath}`, report.trimEnd()]
-    if (request.shot !== undefined) {
-      const shot = { base: request.shot, boardPath, text, outcome }
+    if (request.shot) {
+      const shot = { base: request.out, boardPath, text, outcome }
       lines.push(...(await shootEdit(shot, after, planned.plan.touched, windows.shot)))
     }
     return finishCommand(0, null, lines.join('\n') + '\n')
@@ -106,7 +107,7 @@ const SHOT_HEADINGS: Record<EditOutcome, string> = {
  * 撮れなくても edit は済んでいるので、失敗では終えず、わけの行を返す
  */
 async function shootEdit(
-  shot: { base: string; boardPath: string; text: string; outcome: EditOutcome },
+  shot: { base: string | undefined; boardPath: string; text: string; outcome: EditOutcome },
   board: Board,
   touched: ReadonlySet<string>,
   openWindow: EditWindows['shot']
@@ -117,6 +118,7 @@ async function shootEdit(
   try {
     const folder = await makeShotFolder(shot.base, shot.boardPath)
     const taken = await takeShots(shot.text, planned.plan.regions, folder, openWindow)
+    await removeOldShots(folder, shot.boardPath)
     return [
       SHOT_HEADINGS[shot.outcome],
       ...shotLines(taken, planned.plan.unplaced).map((line) => `  ${line}`)

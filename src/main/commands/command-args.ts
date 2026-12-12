@@ -8,7 +8,7 @@ export interface ShotRequest {
   board: string
   /** 撮る枠の名前か id。なければ盤面全体 */
   frame?: string
-  /** 画像を書くフォルダ。なければ OS の一時フォルダ */
+  /** 画像を書くフォルダ。なければ盤面ファイルと同じフォルダの shots/ */
   out?: string
 }
 
@@ -22,14 +22,17 @@ export interface OutlineRequest {
   text: boolean
 }
 
-/** 操作をまとめて盤面に当てる頼み。`braincanvas edit <盤面ファイル> [--dry-run] [--shot <フォルダ>]`。操作は標準入力で受け取る */
+/** 操作をまとめて盤面に当てる頼み。`braincanvas edit <盤面ファイル> [--dry-run] [--shot [--out <フォルダ>]]`。
+ * 操作は標準入力で受け取る */
 export interface EditRequest {
   command: 'edit'
   board: string
   /** 書かずに、書くとどうなるかだけを出すか */
   dryRun: boolean
-  /** 書いた後（dryRun なら書くとなる）の盤面の、触った所を撮って画像を書くフォルダ。なければ撮らない */
-  shot?: string
+  /** 書いた後（dryRun なら書くとなる）の盤面の、触った所を撮るか */
+  shot: boolean
+  /** 撮った画像を書くフォルダ。なければ盤面ファイルと同じフォルダの shots/ */
+  out?: string
 }
 
 export type CommandRequest = ShotRequest | OutlineRequest | EditRequest
@@ -46,14 +49,14 @@ export type CommandArgs =
 export const VALUE_OPTIONS: Record<CommandName, readonly string[]> = {
   shot: ['--frame', '--out'],
   outline: ['--frame'],
-  edit: ['--shot']
+  edit: ['--out']
 }
 
 /** コマンドごとの、値をとらないオプション */
 export const FLAG_OPTIONS: Record<CommandName, readonly string[]> = {
   shot: [],
   outline: ['--text'],
-  edit: ['--dry-run']
+  edit: ['--dry-run', '--shot']
 }
 
 function isCommandName(value: string): value is CommandName {
@@ -90,6 +93,19 @@ export function readCommandArgs(argv: readonly string[], defaultApp: boolean): C
       i++
     } else if (FLAG_OPTIONS[name].includes(arg)) {
       flags.add(arg)
+      // 前の書き方（edit の --shot <フォルダ>）も通す：盤面ファイルの後で、--shot の次が `-` で始まらなければ、
+      // 画像を書くフォルダとみなす（会話の始めに読んだ古い skill のまま使われても、止めないため）
+      const next = rest[i + 1]
+      if (
+        name === 'edit' &&
+        arg === '--shot' &&
+        positional.length > 0 &&
+        next !== undefined &&
+        !next.startsWith('-')
+      ) {
+        values['--out'] = next
+        i++
+      }
     } else if (arg.startsWith('-')) {
       return {
         ok: false,
@@ -128,13 +144,20 @@ export function readCommandArgs(argv: readonly string[], defaultApp: boolean): C
         }
       }
     case 'edit':
+      if (values['--out'] !== undefined && !flags.has('--shot')) {
+        return {
+          ok: false,
+          error: '--out は --shot と一緒に使ってください（撮った画像を書くフォルダです）'
+        }
+      }
       return {
         ok: true,
         request: {
           command: 'edit',
           board,
           dryRun: flags.has('--dry-run'),
-          ...optional('shot', '--shot')
+          shot: flags.has('--shot'),
+          ...optional('out', '--out')
         }
       }
   }

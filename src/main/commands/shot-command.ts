@@ -1,11 +1,11 @@
 import { ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
-import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { basename, join, resolve } from 'node:path'
+import { readFile, writeFile } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
 import { parseBoard } from '../../board/board-file'
 import { describeRegion, planShots, type ShotJob, type ShotRegion } from '../../board/shot-plan'
 import type { ShotRequest } from './command-args'
 import { finishCommand } from './command-output'
+import { makeShotFolder, removeOldShots } from './shot-folder'
 
 // 撮り終えるまでの時間の上限
 const SHOT_TIMEOUT_MS = 60_000
@@ -47,26 +47,10 @@ export async function runShot(
   try {
     const folder = await makeShotFolder(request.out, boardPath)
     const taken = await takeShots(text, regions, folder, openWindow)
+    await removeOldShots(folder, boardPath)
     finishCommand(0, null, [`盤面: ${boardPath}`, ...shotLines(taken, unplaced)].join('\n') + '\n')
   } catch (error) {
     finishCommand(1, error instanceof Error ? error.message : String(error))
-  }
-}
-
-/**
- * 画像を書く新しいフォルダを、base（なければ OS の一時フォルダの braincanvas-shots）の中に作って返す
- * （前に撮った画像と混ざらないように）。名前は盤面の名前と日時に、ランダムな文字を足す（同じ秒に続けて撮っても、別のフォルダにする）。
- * 作れなければ、わけを持つ Error で断る
- */
-export async function makeShotFolder(base: string | undefined, boardPath: string): Promise<string> {
-  const parent = base === undefined ? join(tmpdir(), 'braincanvas-shots') : resolve(base)
-  try {
-    await mkdir(parent, { recursive: true })
-    return await mkdtemp(
-      join(parent, `${basename(boardPath, '.canvas')}-${timestamp(new Date())}-`)
-    )
-  } catch {
-    throw new Error(`画像を書くフォルダを作れません: ${parent}`)
   }
 }
 
@@ -154,13 +138,4 @@ export function shotLines(taken: readonly Taken[], unplaced: number): string[] {
     )
   }
   return lines
-}
-
-/** フォルダの名前に使う日時（20261211-021530） */
-function timestamp(date: Date): string {
-  const two = (value: number): string => String(value).padStart(2, '0')
-  return (
-    `${date.getFullYear()}${two(date.getMonth() + 1)}${two(date.getDate())}-` +
-    `${two(date.getHours())}${two(date.getMinutes())}${two(date.getSeconds())}`
-  )
 }

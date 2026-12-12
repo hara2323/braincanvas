@@ -745,10 +745,14 @@ export class FlowLayout {
     }
   }
 
-  /** 並べる値のある枠を幅 width にするなら、何列にするのがよいか：列の数ごとに中身にぴったりの格子の幅を出し、
-   * width に一番近いもの（同じなら少ない方）。1 から中身の数まで（中身がなければ 1） */
-  columnsForWidth(frameId: string, width: number): number {
-    const layout = this.flowLayoutOf(frameId)
+  /** 枠を幅 width にするなら、何列にするのがよいか：列の数ごとに、間隔と余白を layout（省けば枠の並べる値）にした
+   * 中身にぴったりの格子の幅を出し、width に一番近いもの（同じなら少ない方）。1 から中身の数まで
+   * （中身がないか、並べる値がなければ 1） */
+  columnsForWidth(
+    frameId: string,
+    width: number,
+    layout: FlowFrameLayout | undefined = this.flowLayoutOf(frameId)
+  ): number {
     const count = this.children(frameId).length
     if (layout === undefined || count === 0) return 1
     let best = 1

@@ -12,14 +12,29 @@ import {
   type XYPosition
 } from '@xyflow/react'
 import '@xyflow/react/style.css'
-import { BringToFront, LayerArrowDown, LayerArrowUp, SendToBack } from 'lucide-react'
+import {
+  BringToFront,
+  Grid2x2Check,
+  Grid2x2X,
+  LayerArrowDown,
+  LayerArrowUp,
+  SendToBack
+} from 'lucide-react'
 import { alignNodes, type AlignMode } from '../../board/align-nodes'
 import { changedIds } from '../../board/board-diff'
 import { createId, insertInStack, type BoardEdit, type Geometry } from '../../board/board-edit'
 import { parseBoard } from '../../board/board-file'
-import type { Board, CanvasColor, FrameLayout, Line, LineEnd } from '../../board/board-model'
+import {
+  isFlowLayout,
+  type Board,
+  type CanvasColor,
+  type FrameLayout,
+  type Line,
+  type LineEnd
+} from '../../board/board-model'
 import {
   followAdd,
+  followAutoLayout,
   followDrop,
   followFrameResize,
   followRemove,
@@ -73,6 +88,7 @@ import {
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,
+  ContextMenuSeparator,
   ContextMenuTrigger
 } from '../ui/ContextMenu'
 
@@ -689,6 +705,31 @@ function BoardView({
   // カードと枠の右クリックのメニュー（重なりの順）
   const orderMenu = useNodeOrderMenu(selectedNodes, selectOnly, setNodes, saveStep)
 
+  // 右クリックした枠 1 つ（カードや、いくつも選んでいるときは undefined）。並べ方の付け外しのメニューに使う
+  const menuFrame =
+    orderMenu.menuNodeIds.length === 1
+      ? nodes.find((node) => node.id === orderMenu.menuNodeIds[0] && node.type === 'frame')
+      : undefined
+  const menuFrameFlows = menuFrame?.type === 'frame' && isFlowLayout(menuFrame.data.layout)
+
+  // 右クリックの「自動で並べるのをやめる」：枠を自由な置き方の値にする（今あるものは動かさない）。⌘Z 1 回で戻る
+  const stopAutoLayout = (id: string): void => {
+    setNodes((current) => withFrameLayout(current, [id], { flow: 'free' }))
+    saveStep(freeLayoutEdits([id]))
+  }
+
+  // 右クリックの「自動で並べる」：枠に並べる値を付けて並べ直す（向きは中身の並びと幅から決める）。⌘Z 1 回で戻る
+  const startAutoLayout = (id: string): void => {
+    const auto = followAutoLayout(layoutBoard(), id)
+    if (auto === null) return
+    setNodes((current) => withFrameLayout(current, [id], auto.layout))
+    showChanges(auto.changes)
+    saveStep([
+      { type: 'set-frame-layout', id, layout: auto.layout },
+      ...geometryEdits(auto.changes)
+    ])
+  }
+
   // ⌘C・⌘X・⌘V。貼る場所に使うため、マウスの位置を覚える
   const pointerTracking = useBoardClipboard({
     active,
@@ -866,6 +907,19 @@ function BoardView({
                   <SendToBack />
                   最背面へ
                 </ContextMenuItem>
+                {menuFrame !== undefined && <ContextMenuSeparator />}
+                {menuFrame !== undefined &&
+                  (menuFrameFlows ? (
+                    <ContextMenuItem onClick={() => stopAutoLayout(menuFrame.id)}>
+                      <Grid2x2X />
+                      自動で並べるのをやめる
+                    </ContextMenuItem>
+                  ) : (
+                    <ContextMenuItem onClick={() => startAutoLayout(menuFrame.id)}>
+                      <Grid2x2Check />
+                      自動で並べる
+                    </ContextMenuItem>
+                  ))}
               </ContextMenuContent>
             </ContextMenu>
           </FrameEditingContext>

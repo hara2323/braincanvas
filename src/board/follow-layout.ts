@@ -19,6 +19,7 @@ import {
   type FlowFrameLayout,
   type FreeFrameLayout
 } from './board-model'
+import { flowOf } from './board-tree'
 import { FlowLayout, type ContainerId } from './flow-layout'
 
 /** 盤面の座標の点 */
@@ -102,6 +103,31 @@ export function followFrameResize(
   const next = size.width === node.width ? current : layoutForWidth(layout, id, current, size.width)
   layout.applyLayout(id, next)
   return { changes: changesFrom(before, layout), ...(next === current ? {} : { layout: next }) }
+}
+
+/** 右クリックの「自動で並べる」：並べる値のない枠（自由な置き方の値の枠も）に並べる値を付け、すぐ並べ直す。
+ * 向きは、中身が縦 1 列・横 1 行に見えればその向き、ほかは今の幅に一番近い列の数の格子（1 列なら縦 1 列）で、
+ * 中身は読む順に並べる。間隔と余白は今の並びから決める（edit が値を付けるときと同じ）。
+ * 大きさが変われば、入っている所もずらす（edit と同じ）。並べる値のある枠・枠でないものには null */
+export function followAutoLayout(
+  before: Board,
+  id: string
+): { changes: GeometryChanges; layout: FlowFrameLayout } | null {
+  const layout = new FlowLayout(before)
+  const node = layout.node(id)
+  if (node?.type !== 'group' || layout.flowLayoutOf(id) !== undefined) return null
+  const spacing = layout.inferredSpacing(id)
+  // 自由な置き方の値の枠は、値の向き（free）ではなく、中身の位置から向きを見分ける
+  const shape = flowOf(layout.children(id).map((child) => layout.node(child)!))
+  let next: FlowFrameLayout
+  if (shape === 'row' || shape === 'column') next = { flow: shape, ...spacing }
+  else if (shape === 'empty') next = { flow: 'column', ...spacing }
+  else {
+    const columns = layout.columnsForWidth(id, node.width, { flow: 'grid', ...spacing })
+    next = columns === 1 ? { flow: 'column', ...spacing } : { flow: 'grid', columns, ...spacing }
+  }
+  layout.applyLayout(id, next)
+  return { changes: changesFrom(before, layout), layout: next }
 }
 
 /** 値のある枠 id を幅 width にしたときの値。変わらなければ current をそのまま返す */

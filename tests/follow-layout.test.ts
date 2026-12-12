@@ -3,6 +3,7 @@ import type { Geometry } from '../src/board/board-edit'
 import type { Board, BoardNode, Card, Frame, FrameLayout } from '../src/board/board-model'
 import {
   followAdd,
+  followAutoLayout,
   followDrop,
   followRemove,
   followFrameResize,
@@ -466,5 +467,41 @@ describe('withFollowedGeometry：足す編集に並べ直した結果を当て�
       { type: 'add-frame', id: 'P', label: '', x: 5, y: 5, width: 480, height: 320 },
       { type: 'set-geometry', id: 'b', x: 40, y: 360, width: 260, height: 100 }
     ])
+  })
+})
+
+describe('followAutoLayout：右クリックの「自動で並べる」', () => {
+  const FREE: FrameLayout = { flow: 'free' }
+
+  it('自由な置き方の枠で横に並んだものがあれば、今の幅に一番近い列の数の格子にし、読む順に並べる', () => {
+    // a と b が横に、c が a の下にある（人が置いた）
+    const placed = board(
+      frame('F', 0, 0, 700, 400, FREE),
+      card('a', 40, 40),
+      card('b', 360, 50),
+      card('c', 40, 200)
+    )
+    const auto = followAutoLayout(placed, 'F')
+    expect(auto?.layout).toEqual({ flow: 'grid', columns: 2, gap: 40, padding: 40 })
+    expect(boxes(auto!.changes)).toEqual({
+      b: [340, 40, 260, 100],
+      c: [40, 180, 260, 100],
+      F: [0, 0, 640, 320]
+    })
+  })
+
+  it('中身が縦 1 列・横 1 行に見えればその向き、中身がなければ縦 1 列にする（値のない枠も）', () => {
+    const stacked = board(frame('U', 0, 0, 340, 400), card('a', 40, 40), card('b', 40, 200))
+    expect(followAutoLayout(stacked, 'U')?.layout).toEqual({ flow: 'column', gap: 40, padding: 40 })
+    const side = board(frame('U', 0, 0, 700, 200, FREE), card('a', 40, 40), card('b', 360, 40))
+    expect(followAutoLayout(side, 'U')?.layout).toEqual({ flow: 'row', gap: 40, padding: 40 })
+    const empty = followAutoLayout(board(frame('E', 0, 0, 500, 300)), 'E')
+    expect(empty?.layout).toEqual({ flow: 'column', gap: 40, padding: 40 })
+    expect(boxes(empty!.changes).E).toEqual([0, 0, 340, 120])
+  })
+
+  it('並べる値のある枠・カードには null', () => {
+    expect(followAutoLayout(column(), 'V')).toBeNull()
+    expect(followAutoLayout(column(), 'a')).toBeNull()
   })
 })

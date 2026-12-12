@@ -535,6 +535,24 @@ describe('planEdits：並べ方の値', () => {
     expect(box(board, 'a2')[1]).toBe(40)
   })
 
+  it('読めない値の枠には値を付けず、ファイルの値を残す（置き方は値のない枠の決まりのまま）', () => {
+    // 知らない向き（新しい版で足した向きなど）の値を、人か Claude が書いた枠
+    const unread = { flow: 'wrap', gap: 40, padding: 40 }
+    const nodes = [
+      { ...frame('f', 0, 0, 340, 280, 'F'), layout: unread } as unknown as Frame,
+      card('a', 40, 40),
+      card('b', 40, 160)
+    ]
+    const { text, board, plan } = run(
+      nodes,
+      '{"op": "put", "in": "F", "items": [{"text": "## n"}]}'
+    )
+    expect(JSON.parse(text).nodes[0].layout).toEqual(unread)
+    expect(plan.edits.some((edit) => edit.type === 'set-frame-layout')).toBe(false)
+    expect(box(board, 'new1')).toEqual([40, 280, 260, 60])
+    expect(box(board, 'f')).toEqual([0, 0, 340, 380])
+  })
+
   it('値のある枠に向きの合わない上下左右で置くと止める。中身が相手だけなら値の向きを変える', () => {
     const nodes = [
       laid(frame('f', 0, 0, 340, 280, 'F'), column),

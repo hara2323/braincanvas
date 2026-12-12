@@ -116,7 +116,7 @@ export function readFrameLayout(value: unknown): FrameLayout | 'unreadable' | un
 
 /** 枠（JSON Canvas の group ノード）。中に入るものは位置で決まる。missing と frame はカードと同じ
  * （枠の中に枠を入れるのはまだ扱わないので、枠の frame はアプリが消すだけ）。
- * layout は並べ方（読めない値は持たない） */
+ * layout は並べ方（読めない値は持たず、unreadableLayout に印を付ける） */
 export interface Frame {
   id: string
   type: 'group'
@@ -129,6 +129,8 @@ export interface Frame {
   missing?: MissingGeometry
   frame?: string
   layout?: FrameLayout
+  /** ファイルの `"layout"` が読めない。値のない枠として並べるが、edit は値を付けない（ファイルの値を残すため） */
+  unreadableLayout?: true
 }
 
 export type BoardNode = Card | Frame

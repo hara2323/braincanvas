@@ -42,7 +42,7 @@ braincanvas outline <board file> [--frame <frame name or id>] [--text]
   - Frame: `枠「<name>」 <id>  縦 1 列`. The last word is the frame's arrangement: 縦 1 列 (column), 横 1 行 (row), 自由な置き方 (free-form) or 空 (empty). A frame with layout values shows them instead: `縦 1 列・間隔 40・余白 40` (arrangement, gap, margin; `格子 2 列` is a grid with 2 columns; `列ごとに積む 2 列` is stacks with 2 columns, and its contents are listed under `1 列目（3）`, `2 列目（空）` and so on, one heading per column with its count; `・中の枠の高さをそろえる`, `・中の枠の幅をそろえる` or `・中の枠の幅と高さをそろえる` when stretch is on; `・空` if empty). `自由な置き方（値）` is a frame set to free-form on purpose.
   - Card: `<id>  <first line>  （ほか 2 行・色 赤）`: its id, its first non-empty line, and in brackets the number of other lines (ほか N 行) and its color.
   - Line: `<id>  <from> → <to>  「<label>」`.
-  - At the end: nodes the app has not placed yet (まだ置かれていないノード), frames whose layout values cannot be read (並べ方（layout）が読めない枠), and 点検 (checks): cards that overlap (重なり) and nodes that stick out of a frame (はみ出し).
+  - At the end: nodes the app has not placed yet (まだ置かれていないノード), frames whose layout values cannot be read (並べ方（layout）が読めない枠: they are arranged as frames without values, and edit keeps the unreadable value in the file; write a new one with the `layout` op to fix it), and 点検 (checks): cards that overlap (重なり) and nodes that stick out of a frame (はみ出し).
 - `--text` prints the full text of every card. `--frame` prints one frame and what is inside it.
 - Read the outline before you change anything, and take ids and first lines from it.
 

@@ -196,13 +196,14 @@ export class FlowLayout {
   /** 値のない縦 1 列・横 1 行の枠に、今の並びに合う並べ方の値を付ける（並べ直すのは、次に中身が変わったとき）。
    * 向きは今の向き。間隔は今の間隔の真ん中の値、余白は今の左の余白を見て、TIGHT_BELOW より狭ければ
    * TIGHT_SPACING、そうでなければ DEFAULT_LAYOUT_SPACING にする（測れなければ DEFAULT_LAYOUT_SPACING）。
-   * 盤面の一番上、自由な置き方の枠、もう値のある枠（自由な置き方の値も）には何もしない。値を付けたら true */
+   * 盤面の一番上、自由な置き方の枠、もう値のある枠（自由な置き方の値も）、値が読めない枠
+   * （ファイルの値を残すため）には何もしない。値を付けたら true */
   adopt(container: ContainerId): boolean {
     if (container === undefined || this.layoutOf(container) !== undefined) return false
+    const node = this.nodes.get(container)
     const flow = this.flowOf(container)
-    if (this.nodes.get(container)?.type !== 'group' || flow === 'free' || flow === 'empty') {
-      return false
-    }
+    if (node?.type !== 'group' || node.unreadableLayout === true) return false
+    if (flow === 'free' || flow === 'empty') return false
     this.setLayout(container, { flow, ...this.inferredSpacing(container) })
     return true
   }

@@ -126,6 +126,19 @@ describe('parseBoard の枠の並べ方（layout）', () => {
     expect(card).not.toHaveProperty('layout')
   })
 
+  it('読めない値の枠にだけ unreadableLayout の印を付ける（値のない枠・読める値の枠には付けない）', () => {
+    const nodes = [
+      { id: 'a', type: 'group', layout: { flow: 'wrap' } },
+      { id: 'b', type: 'group', layout: { flow: 'row' } },
+      { id: 'c', type: 'group' }
+    ]
+    expect(
+      parseBoard(JSON.stringify({ nodes })).nodes.map((node) =>
+        node.type === 'group' ? node.unreadableLayout : 'カード'
+      )
+    ).toEqual([true, undefined, undefined])
+  })
+
   it('stretch は true のときだけ持ち（false は省いたのと同じ）、true・false でなければ読めない', () => {
     expect(
       layoutsOf([

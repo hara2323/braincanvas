@@ -79,7 +79,8 @@ function toNode(value: unknown): BoardNode[] {
         ...base,
         type: 'group',
         ...optional('label', toText(value.label)),
-        ...optional('layout', layout === 'unreadable' ? undefined : layout)
+        ...optional('layout', layout === 'unreadable' ? undefined : layout),
+        ...(layout === 'unreadable' ? { unreadableLayout: true as const } : {})
       }
     ]
   }

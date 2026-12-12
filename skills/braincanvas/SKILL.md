@@ -65,7 +65,7 @@ This makes a frame "Open questions" inside the frame "Design", puts a new card a
 - Always use a quoted heredoc (`<<'EOF'`) and write line breaks inside text as `\n`. `echo` may turn `\n` into real line breaks and break the JSON. A JSON array of operations also works.
 - The operations are applied in order, all or nothing. If one cannot be applied, nothing is written, and the error says which operation failed and why.
 - `--dry-run` prints the result without writing.
-- `--shot <folder>` also takes pictures of the result (with `--dry-run`, of what it would become), one per top-level frame you touched. Use `--dry-run --shot` to check a large change before writing it.
+- `--shot` also takes pictures of the result (with `--dry-run`, of what it would become), one per top-level frame you touched, and writes them where `braincanvas shot` does (see "Seeing a board"). Use `--dry-run --shot` to check a large change before writing it.
 
 | op | Fields (`?` = optional) | What it does |
 |---|---|---|
@@ -151,7 +151,8 @@ The outline does not show colors at a glance, placement or how cramped things lo
 braincanvas shot <board file> [--frame <frame name or id>] [--out <folder>]
 ```
 
-- It draws the board with the app's own rendering (cards, frames, lines, colors, Mermaid) without opening a window, writes PNGs into a new folder under `--out` (default: the OS temp folder), and prints one line per image: its path, what it shows, its size and an estimate of its image tokens. Pass your scratchpad as `--out`, then open the images with Read.
+- It draws the board with the app's own rendering (cards, frames, lines, colors, Mermaid) without opening a window, writes PNGs into a new folder under `shots/` next to the board file (`<folder>/.braincanvas/shots/`), and prints one line per image: its path, what it shows, its size and an estimate of its image tokens. Open the images with Read.
+- Each time, it deletes the earlier pictures of the same board in that folder (except those taken in the last minute, which may belong to a shot running at the same time). Read the pictures right after you take them, and copy any you need to keep. `--out <folder>` writes somewhere else; you rarely need it.
 - It reads the file, not the app: text the user is still typing is not shown, and nodes the app has not placed yet are left out and counted in the output.
 - A board that fits in one image (at 0.5×) comes as one picture. A larger board comes as an overview (scaled down: layout, colors and lines; small text may be unreadable), one image per outermost frame (0.5×, readable) and one for the cards outside frames. Frames are not cut: a frame too large for one image is split into its inner frames, and one without inner frames into a grid.
 - Read the single image or the overview first, then only the frame images you need. `--frame` takes one frame.
@@ -165,7 +166,7 @@ braincanvas shot <board file> [--frame <frame name or id>] [--out <folder>]
 ## Creating a board
 
 - Write `<folder>/.braincanvas/<name>.canvas` containing `{ "nodes": [], "edges": [] }` with 2-space indentation, creating `.braincanvas/` if it is missing, then add the content with `braincanvas edit`. If it is not obvious which folder the board belongs in, ask.
-- Build it from frames: one frame per topic, each with the layout that fits its contents (see "Layout values"), placed with positions (`below`, `rightOf`) at the top level. Make each frame and its contents in one batch, and check a large batch with `--dry-run --shot <folder>` before writing it.
+- Build it from frames: one frame per topic, each with the layout that fits its contents (see "Layout values"), placed with positions (`below`, `rightOf`) at the top level. Make each frame and its contents in one batch, and check a large batch with `--dry-run --shot` before writing it.
 - The app does not watch for new boards. Tell the user to press ↻ (読み直す) at the top of the board list to see it.
 
 For example, a goal, and below it two options side by side as lanes of the same height:

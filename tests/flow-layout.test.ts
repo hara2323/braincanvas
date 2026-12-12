@@ -119,7 +119,8 @@ describe('FlowLayout：入れ子と外への伝わり方', () => {
     expect(boxOf(layout, 'S2')[1]).toBe(440)
     expect(boxOf(layout, 's2a')[1]).toBe(480)
     expect(boxOf(layout, 'O')[3]).toBe(700)
-    expect(boxOf(layout, 'below')[1]).toBe(840)
+    // 一番上（自由な置き方）では、O との間（140）の空いている所を先に使い、間が 40 より狭くなる分だけずらす
+    expect(boxOf(layout, 'below')[1]).toBe(740)
     // 横の範囲が重ならないものは動かさない
     expect(boxOf(layout, 'beside')[1]).toBe(700)
   })
@@ -131,14 +132,39 @@ describe('FlowLayout：入れ子と外への伝わり方', () => {
     expect(boxOf(layout, 'below')[1]).toBe(700)
   })
 
-  it('一度縮んでからまた伸びても、それまでで一番大きかったときを超えた分だけ、下のものをずらす', () => {
+  it('抜いて縮んでから入れて伸びても、下のものはずらさない（縮んで空いた所を使う）', () => {
     const layout = new FlowLayout(nested())
     layout.detach('s1a')
     layout.insert('s1a', 'S1', 0)
     expect(boxOf(layout, 'O')[3]).toBe(560)
     expect(boxOf(layout, 'below')[1]).toBe(700)
     layout.addNode(card('n', 0, 0, 100), 'S2', 1)
-    expect(boxOf(layout, 'below')[1]).toBe(840)
+    expect(boxOf(layout, 'below')[1]).toBe(740)
+  })
+
+  it('間が十分に空いていれば、伸びても先のものは動かさない。押したものの先も、間が足りない分だけずらす', () => {
+    // 一番上に、枠 F と、その下に 300 あけて p、p の下に 100 あけて q。q の右下に離れて r
+    const spaced = (): Board =>
+      board(
+        frame('F', 0, 0, 340, 180, 'F'),
+        card('f1', 40, 40),
+        card('p', 0, 480),
+        card('q', 0, 680),
+        card('r', 600, 900)
+      )
+    const roomy = new FlowLayout(spaced())
+    roomy.addNode(card('n', 0, 0, 100), 'F', 1)
+    expect(boxOf(roomy, 'F')[3]).toBe(320)
+    expect(boxOf(roomy, 'p')[1]).toBe(480)
+
+    // F が p との間（300）を超えて伸びると、p は間 40 まで、q は p との間（100）を使ってから 40 まで
+    const tall = new FlowLayout(spaced())
+    tall.addNode(card('n', 0, 0, 400), 'F', 1)
+    expect(boxOf(tall, 'F')[3]).toBe(620)
+    expect(boxOf(tall, 'p')[1]).toBe(660)
+    expect(boxOf(tall, 'q')[1]).toBe(800)
+    // 横の範囲が重ならないものは動かさない
+    expect(boxOf(tall, 'r')[1]).toBe(900)
   })
 
   it('別の枠へ移すと、元の枠は詰めて縮め、移した先の枠は伸ばす', () => {
@@ -199,7 +225,7 @@ describe('FlowLayout：横 1 行と自由な置き方', () => {
     expect(boxOf(layout, 'F')[3]).toBe(620)
   })
 
-  it('自由な置き方の所で枠が広がると、右にあって縦の範囲が重なるものを右へずらす', () => {
+  it('自由な置き方の所で枠が広がると、右にあって縦の範囲が重なるものを、間が 40 より狭くなる分だけ右へずらす', () => {
     const layout = new FlowLayout(
       board(
         frame('F', 0, 0, 340, 200),
@@ -210,7 +236,7 @@ describe('FlowLayout：横 1 行と自由な置き方', () => {
     )
     layout.addNode(card('wide', 0, 0, 60, 400), 'F', 1)
     expect(boxOf(layout, 'F')[2]).toBe(480)
-    expect(boxOf(layout, 'right')[0]).toBe(540)
+    expect(boxOf(layout, 'right')[0]).toBe(520)
     // 縦の範囲が重ならないものは動かさない
     expect(boxOf(layout, 'far')[0]).toBe(400)
   })
@@ -287,7 +313,8 @@ describe('FlowLayout：自由な置き方の所で、相手を決めて置く', 
     tall.addNode(card('n', 0, 0, 200), 'F', { side: 'top' })
     expect(boxOf(tall, 'n')).toEqual([40, 40, 260, 200])
     expect(boxOf(tall, 'a')[1]).toBe(280)
-    expect(boxOf(tall, 'c')[1]).toBe(480)
+    // a の先の c は、a との間（100）を使い、間が 40 より狭くなる分だけずらす
+    expect(boxOf(tall, 'c')[1]).toBe(420)
     expect(boxOf(tall, 'b')[1]).toBe(200)
   })
 

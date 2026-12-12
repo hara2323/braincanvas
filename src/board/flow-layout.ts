@@ -67,6 +67,15 @@ export interface StackSpot {
 
 type Axis = 'x' | 'y'
 
+/** 自由な置き方の入れ物で、先のものを押すもの（伸びたもの・置いたもの・押されて動いたもの）。
+ * axis の向きで from より先から始まるものを押す。box は今の四角。gap は押したものとの間
+ * （なければ、もとの間を FLOW_GAP まで保つ） */
+interface Pusher {
+  from: number
+  box: Geometry
+  gap?: number
+}
+
 /** 枠の縁と中身の間の余白。始めに中身がなかった枠は、大きさを中身に合わせて伸ばすだけにする（縮めない） */
 interface Pads {
   left: number
@@ -84,8 +93,6 @@ export class FlowLayout {
   private readonly childLists = new Map<ContainerId, string[]>()
   private readonly flows = new Map<ContainerId, Flow>()
   private readonly pads = new Map<string, Pads>()
-  // 自由な置き方の入れ物の中で大きさの変わったノードの、それまでで一番遠い右端と下端
-  private readonly reaches = new Map<string, { right: number; bottom: number }>()
   // 自由な置き方の入れ物で、相手の上（y）か左（x）に置いたノード。伸びたら、その向きの手前へ伸ばす
   private readonly anchors = new Map<string, Axis>()
   // 列ごとに積む枠にじかに入っているノードの、列の番号（並べ直すたびに、空でない列を左から 0, 1, … に振り直す）
@@ -359,9 +366,6 @@ export class FlowLayout {
       const node = this.nodes.get(each)!
       node.x += dx
       node.y += dy
-      const reach = this.reaches.get(each)
-      if (reach !== undefined)
-        this.reaches.set(each, { right: reach.right + dx, bottom: reach.bottom + dy })
     }
   }
 
@@ -505,7 +509,8 @@ export class FlowLayout {
 
   /** 相手（top なら今あるもの全部を囲む四角）の上・下・左・右に、間を FLOW_GAP あけて置く位置。
    * 相手より手前から始まっていて範囲の重なるもの（と枠の縁）は動かさず、間に場所がなければそのすぐ後に置く。
-   * 相手の側（相手と、その先にあって範囲の重なるもの）は、置いたものとの間が FLOW_GAP になるまで先へずらす */
+   * 相手の側（相手と、その先にあって範囲の重なるもの）は、置いたものとの間が FLOW_GAP になるまで先へずらす
+   * （その先のものは、間が足りなくなる分だけ） */
   private besideSpot(
     id: string,
     container: ContainerId,
@@ -533,13 +538,7 @@ export class FlowLayout {
     }
     placed[axis] = Math.max(placed[axis], earliest)
 
-    const ahead = others.filter((other) => this.box(other)[axis] >= threshold)
-    const starts = ahead
-      .map((other) => this.box(other))
-      .filter((box) => spansOverlap(box, placed, cross))
-      .map((box) => box[axis])
-    const need = end(placed, axis) + FLOW_GAP - Math.min(...starts)
-    if (need > 0) this.pushChain(ahead, placed, axis, need)
+    this.pushAhead(others, [{ from: threshold, box: placed, gap: FLOW_GAP }], axis)
 
     if (forward) this.anchors.delete(id)
     else this.anchors.set(id, axis)
@@ -562,10 +561,7 @@ export class FlowLayout {
       }
     }
     const back = Math.min(grown, Math.max(0, box[axis] - earliest))
-    // それまでで一番遠い右端・下端は、戻した分だけずらさない（先のものは、その端まではもう避けている）
-    const reach = this.reaches.get(id)
     this.shift(id, axis === 'x' ? -back : 0, axis === 'y' ? -back : 0)
-    if (reach !== undefined) this.reaches.set(id, reach)
   }
 
   /** id を入れ物から抜く（ノードは残す）。並びなら、後ろのものを詰めて抜いた所に寄せる */
@@ -621,63 +617,39 @@ export class FlowLayout {
       const dx = right(after) - right(before)
       for (const each of later) this.shift(each, dx, 0)
     } else {
-      // 縮んでも寄せないので、それまでで一番大きかったときを超えた分だけずらす
-      // （移すときの「抜いて縮む → 入れて伸びる」で、同じ分を 2 度ずらさないように）
-      const seen = this.reaches.get(id) ?? { right: right(before), bottom: bottom(before) }
-      const reach = {
-        x: before.x,
-        y: before.y,
-        width: seen.right - before.x,
-        height: seen.bottom - before.y
+      // 伸びた先の空いている所を先に使い、間が足りなくなる分だけ先のものをずらす。縮んでも寄せない
+      // （抜いて縮んだ後に入れて伸びても、空いた分を使うので、同じ分を 2 度ずらさない）
+      const others = this.children(container).filter((other) => other !== id)
+      if (bottom(after) > bottom(before)) {
+        this.pushAhead(others, [{ from: bottom(before), box: after }], 'y')
       }
-      const dy = bottom(after) - seen.bottom
-      if (dy > 0) this.push(container, id, reach, 'y', dy)
-      const dx = right(after) - seen.right
-      if (dx > 0) this.push(container, id, reach, 'x', dx)
-      this.reaches.set(id, {
-        right: Math.max(seen.right, right(after)),
-        bottom: Math.max(seen.bottom, bottom(after))
-      })
+      if (right(after) > right(before)) {
+        this.pushAhead(others, [{ from: right(before), box: after }], 'x')
+      }
     }
     this.fit(container)
   }
 
-  /** 自由な置き方の入れ物で、伸びた id の先（axis が y なら下、x なら右）にあって、もう一方の向きの範囲が
-   * 重なるものを、amount だけその向きへずらす。ずらしたものの先にあって範囲が重なるものも、一緒にずらす
-   * （先にあるものどうしの並びを保つ） */
-  private push(
-    container: ContainerId,
-    id: string,
-    before: Geometry,
-    axis: Axis,
-    amount: number
-  ): void {
-    const ahead = this.children(container).filter(
-      (other) => other !== id && this.box(other)[axis] >= end(before, axis)
-    )
-    this.pushChain(ahead, before, axis, amount)
-  }
-
-  /** ahead のうち、seed ともう一方の向きの範囲が重なるものと、それと範囲の重なるもの（順にたどる）を、
-   * amount だけ axis の向きへずらす */
-  private pushChain(ahead: readonly string[], seed: Geometry, axis: Axis, amount: number): void {
-    const cross = axis === 'y' ? 'x' : 'y'
-    const selected: Geometry[] = [seed]
-    const moving: string[] = []
-    for (let added = true; added;) {
-      added = false
-      for (const other of ahead) {
-        if (moving.includes(other)) continue
-        const box = this.box(other)
-        if (selected.some((each) => spansOverlap(each, box, cross))) {
-          selected.push(box)
-          moving.push(other)
-          added = true
-        }
+  /** 自由な置き方の入れ物で、pushers の先（axis が y なら下、x なら右）にあって、もう一方の向きの範囲が
+   * 重なるもの（candidates のうち）を、間が足りない分だけその向きへずらす。間は pusher の gap、なければ
+   * もとの間（from からの距離）を FLOW_GAP まで保つ（それより広い分は空いている所として使う）。
+   * ずらしたものの先にあるものも、同じように足りない分だけずらす */
+  private pushAhead(candidates: readonly string[], pushers: readonly Pusher[], axis: Axis): void {
+    const cross: Axis = axis === 'y' ? 'x' : 'y'
+    const moved = [...pushers]
+    const nearestFirst = candidates
+      .map((id) => ({ id, box: this.box(id) }))
+      .sort((a, b) => a.box[axis] - b.box[axis])
+    for (const { id, box } of nearestFirst) {
+      let need = 0
+      for (const pusher of moved) {
+        if (box[axis] < pusher.from || !spansOverlap(pusher.box, box, cross)) continue
+        const gap = pusher.gap ?? Math.min(FLOW_GAP, box[axis] - pusher.from)
+        need = Math.max(need, end(pusher.box, axis) + gap - box[axis])
       }
-    }
-    for (const other of moving) {
-      this.shift(other, axis === 'x' ? amount : 0, axis === 'y' ? amount : 0)
+      if (need <= 0) continue
+      this.shift(id, axis === 'x' ? need : 0, axis === 'y' ? need : 0)
+      moved.push({ from: end(box, axis), box: this.box(id) })
     }
   }
 

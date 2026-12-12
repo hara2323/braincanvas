@@ -71,7 +71,7 @@ const pointBoard = (): BoardNode[] => [
 ]
 
 describe('planEdits', () => {
-  it('枠の中に枠を作り、今あるカードと新しいカードを順に入れる。外の枠は値どおりに並べ直し、下のものは伸びた分だけずれる', () => {
+  it('枠の中に枠を作り、今あるカードと新しいカードを順に入れる。外の枠は値どおりに並べ直し、下のものは間が足りない分だけずれる', () => {
     const { board, plan } = run(
       pointBoard(),
       [
@@ -98,12 +98,12 @@ describe('planEdits', () => {
     )
     expect(findLayoutProblems(board)).toEqual([])
     // 「点を置く」は値（縦 1 列・間隔 40・余白 40。左の余白 80 は 40 にそろう）が付き、幅は中身にぴったりの 420 のまま。
-    // 右へは広がらないので「点を追う」は動かさず、下へ伸びた分だけ下のカードをずらす
+    // 右へは広がらないので「点を追う」は動かさず、下へ伸びて間が 40 より狭くなる分だけ下のカードをずらす
     const side = board.nodes.find((node) => node.id === 'side')!
     expect([side.x, side.y]).toEqual([460, 0])
     const put = board.nodes.find((node) => node.id === 'put')!
     const below = board.nodes.find((node) => node.id === 'below')!
-    expect(below.y - (put.y + put.height)).toBe(400 - 260)
+    expect(below.y - (put.y + put.height)).toBe(40)
     expect(plan.created.map((item) => [item.id, item.kind, item.key, item.name])).toEqual([
       ['new1', 'frame', 'high', '枠「高い」'],
       ['new2', 'frame', 'mid', '枠「中」'],

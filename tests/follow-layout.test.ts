@@ -240,8 +240,8 @@ describe('followFrameResize：値のある枠そのものの大きさを変え�
     expect(resized?.layout).toEqual({ flow: 'stacks', columns: 2, gap: 40, padding: 40 })
     expect(boxes(resized!.changes)).toEqual({
       V: [0, 0, 640, 460],
-      // 枠の右にあって縦の範囲が重なるものは、伸びた分だけ右へずれる（edit と同じ）
-      n: [800, 100, 260, 60]
+      // 枠の右にあって縦の範囲が重なるものは、間（160）を使ってから、40 より狭くなる分だけ右へずれる（edit と同じ）
+      n: [680, 100, 260, 60]
     })
   })
 

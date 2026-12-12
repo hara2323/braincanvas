@@ -49,7 +49,7 @@ function run(
 describe('formatEditReport', () => {
   it('書いたか、変えたものの数、作ったもの（id と key）、値を付けた枠、触った所、点検を出す', () => {
     const { before, after, plan } = run(
-      [frame('f', 0, 0, 340, 160), card('a', 40, 40), card('out', 0, 400)],
+      [frame('f', 0, 0, 340, 160), card('a', 40, 40), card('out', 0, 200)],
       [
         '{"op": "put", "in": "枠", "items": [{"text": "## 新しい", "key": "n"}]}',
         '{"op": "line", "from": "n", "to": "a"}'

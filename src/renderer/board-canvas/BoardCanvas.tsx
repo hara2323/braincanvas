@@ -21,6 +21,7 @@ import type { Board, CanvasColor, Line, LineEnd } from '../../board/board-model'
 import {
   followAdd,
   followDrop,
+  followRemove,
   followResize,
   geometryEdits,
   withFollowedGeometry,
@@ -671,7 +672,8 @@ function BoardView({
   })
 
   // ノードや線が消えたら、ファイルからも消す。枠を消しても中のノードは残す。
-  // 消したノードにつながる線は、ノードと一緒に消える
+  // 消したノードにつながる線は、ノードと一緒に消える。
+  // 値のある枠の中のものを消したら、その枠を詰めて値どおりに並べ直す（⌘Z 1 回で戻る）
   const onDelete = ({
     nodes: deletedNodes,
     edges: deletedEdges
@@ -682,13 +684,23 @@ function BoardView({
     const nodeIds = new Set(deletedNodes.map((node) => node.id))
     const lineIds = new Set(deletedEdges.map((edge) => edge.id))
     const attached = (line: Line): boolean => nodeIds.has(line.fromNode) || nodeIds.has(line.toNode)
+    // 消す前の盤面（React Flow がもう消したノードを外していても、消したノードを足して組む）
+    const shown = getNodes()
+    const shownIds = new Set(shown.map((node) => node.id))
+    const before = toLayoutBoard([
+      ...shown,
+      ...deletedNodes.filter((node) => !shownIds.has(node.id))
+    ])
+    const changes = nodeIds.size === 0 ? null : followRemove(before, [...nodeIds])
+    if (changes !== null) showChanges(changes)
     setLines((current) => current.filter((line) => !lineIds.has(line.id) && !attached(line)))
     clearLineSelection()
     saveStep([
       ...[...nodeIds].map((id): BoardEdit => ({ type: 'remove-node', id })),
       ...lines
         .filter((line) => lineIds.has(line.id) && !attached(line))
-        .map((line): BoardEdit => ({ type: 'remove-line', id: line.id }))
+        .map((line): BoardEdit => ({ type: 'remove-line', id: line.id })),
+      ...(changes === null ? [] : geometryEdits(changes))
     ])
   }
 

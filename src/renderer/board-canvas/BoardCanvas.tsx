@@ -17,18 +17,17 @@ import { alignNodes, type AlignMode } from '../../board/align-nodes'
 import { changedIds } from '../../board/board-diff'
 import { createId, insertInStack, type BoardEdit, type Geometry } from '../../board/board-edit'
 import { parseBoard } from '../../board/board-file'
-import type { Board, CanvasColor, Line, LineEnd } from '../../board/board-model'
+import type { Board, CanvasColor, FrameLayout, Line, LineEnd } from '../../board/board-model'
 import {
   followAdd,
   followDrop,
+  followFrameResize,
   followRemove,
   followResize,
   framesFreedByMove,
-  framesFreedByResize,
   freeLayoutEdits,
   geometryEdits,
   withFollowedGeometry,
-  withFreeLayout,
   type GeometryChanges
 } from '../../board/follow-layout'
 import BottomBar, { type BarSelection } from './BottomBar'
@@ -121,13 +120,17 @@ function withColor(node: BoardFlowNode, color: CanvasColor | undefined): BoardFl
     : { ...node, data: { ...node.data, color } }
 }
 
-/** ids の枠を、自由な置き方の値にしたもの（ほかのノードはそのまま） */
-function withFreeFrames(nodes: BoardFlowNode[], ids: readonly string[]): BoardFlowNode[] {
+/** ids の枠の並べ方の値を layout にしたもの（ほかのノードはそのまま） */
+function withFrameLayout(
+  nodes: BoardFlowNode[],
+  ids: readonly string[],
+  layout: FrameLayout
+): BoardFlowNode[] {
   if (ids.length === 0) return nodes
   const frames = new Set(ids)
   return nodes.map((node) =>
     node.type === 'frame' && frames.has(node.id)
-      ? { ...node, data: { ...node.data, layout: { flow: 'free' } } }
+      ? { ...node, data: { ...node.data, layout } }
       : node
   )
 }
@@ -356,8 +359,8 @@ function BoardView({
   // 大きさを変え始めたときの盤面（並べ方の値に従って並べ直すのに使う）
   const resizeBefore = useRef<Board | null>(null)
   // ノードの大きさを変え終えたら、位置と大きさを保存する。値のある枠の中のものなら、
-  // 新しい大きさで値どおりに並べ直してから保存する。値のある枠そのものの大きさを変えたら、
-  // その枠を自由な置き方の値に切り替える（中身は動かさない）。どれも ⌘Z 1 回で戻る
+  // 新しい大きさで値どおりに並べ直してから保存する。値のある枠そのものの幅を変えたら、
+  // 幅に合う列の数（1 列なら縦 1 列、ほかは格子）にして並べ直す（大きさは中身で決まる）。どれも ⌘Z 1 回で戻る
   const geometryEditing = useMemo(
     () => ({
       start: () => {
@@ -367,17 +370,21 @@ function BoardView({
       save: (id: string, geometry: ResizeParams) => {
         const before = resizeBefore.current
         resizeBefore.current = null
-        const freed = before === null ? [] : framesFreedByResize(before, id, geometry)
-        if (freed.length > 0) setNodes((current) => withFreeFrames(current, freed))
+        const frame = before === null ? null : followFrameResize(before, id, geometry)
         const changes =
-          before === null ? null : followResize(withFreeLayout(before, freed), id, geometry)
+          frame?.changes ?? (before === null ? null : followResize(before, id, geometry))
         if (before === null || changes === null) {
-          saveStep([...freeLayoutEdits(freed), { type: 'set-geometry', id, ...geometry }])
+          saveStep([{ type: 'set-geometry', id, ...geometry }])
         } else {
-          // 大きさが変わらなかったときは、つまんで動いた位置も元に戻す
+          const layout = frame?.layout
+          if (layout !== undefined) setNodes((current) => withFrameLayout(current, [id], layout))
+          // 大きさが変わらなかったときは、つまんで動いた位置と大きさも元に戻す
           const was = before.nodes.find((node) => node.id === id)
           showChanges(changes, was === undefined ? undefined : new Map([[id, was]]))
-          saveStep([...freeLayoutEdits(freed), ...geometryEdits(changes)])
+          saveStep([
+            ...(layout === undefined ? [] : [{ type: 'set-frame-layout' as const, id, layout }]),
+            ...geometryEdits(changes)
+          ])
         }
         endInteraction()
       }
@@ -664,7 +671,7 @@ function BoardView({
       const position = moved.get(node.id)
       return position === undefined ? node : { ...node, position }
     }
-    setNodes((current) => withFreeFrames(current.map(withMoved), freed))
+    setNodes((current) => withFrameLayout(current.map(withMoved), freed, { flow: 'free' }))
     saveStep([
       ...freeLayoutEdits(freed),
       ...nodes.filter((node) => moved.has(node.id)).map((node) => toGeometryEdit(withMoved(node)))

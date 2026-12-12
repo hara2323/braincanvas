@@ -5,12 +5,11 @@ import {
   followAdd,
   followDrop,
   followRemove,
+  followFrameResize,
   followResize,
   framesFreedByMove,
-  framesFreedByResize,
   freeLayoutEdits,
   withFollowedGeometry,
-  withFreeLayout,
   type GeometryChanges
 } from '../src/board/follow-layout'
 
@@ -222,6 +221,122 @@ describe('followResize：大きさを変え終えたとき', () => {
   })
 })
 
+describe('followFrameResize：値のある枠そのものの大きさを変え終えたとき', () => {
+  // 値のある横 1 行・そろえる値の枠 K に、値のある縦 1 列のレーン L1・L2・L3
+  const lanes = (): Board =>
+    board(
+      frame('K', 0, 0, 1180, 260, { ...ROW, stretch: true }),
+      frame('L1', 40, 40, 340, 180, COLUMN),
+      card('p', 80, 80),
+      frame('L2', 420, 40, 340, 180, COLUMN),
+      card('q', 460, 80),
+      frame('L3', 800, 40, 340, 180, COLUMN),
+      card('r', 840, 80)
+    )
+
+  it('縦 1 列の枠を広げると、幅に一番近い列の数の格子にし、中身にぴったりの大きさにする', () => {
+    const resized = followFrameResize(column(), 'V', { width: 560, height: 460 })
+    expect(resized?.layout).toEqual({ flow: 'grid', columns: 2, gap: 40, padding: 40 })
+    expect(boxes(resized!.changes)).toEqual({
+      b: [340, 40, 260, 100],
+      c: [40, 180, 260, 100],
+      V: [0, 0, 640, 320],
+      // 枠の右にあって縦の範囲が重なるものは、伸びた分だけ右へずれる（edit と同じ）
+      n: [800, 100, 260, 60]
+    })
+  })
+
+  it('格子を狭めて 1 列になれば縦 1 列に戻す', () => {
+    const grid = board(
+      frame('V', 0, 0, 640, 320, { ...COLUMN, flow: 'grid', columns: 2 }),
+      card('a', 40, 40),
+      card('b', 340, 40),
+      card('c', 40, 180)
+    )
+    const resized = followFrameResize(grid, 'V', { width: 400, height: 320 })
+    expect(resized?.layout).toEqual(COLUMN)
+    expect(boxes(resized!.changes)).toEqual({
+      b: [40, 180, 260, 100],
+      c: [40, 320, 260, 100],
+      V: [0, 0, 340, 460]
+    })
+  })
+
+  it('高さだけを変えたとき・幅が同じ列の数に近いときは、値を変えずに中身にぴったりの大きさに戻す', () => {
+    const tall = followFrameResize(column(), 'V', { width: 340, height: 700 })
+    expect(tall?.layout).toBeUndefined()
+    expect(tall?.changes.size).toBe(0)
+    const near = followFrameResize(column(), 'V', { width: 420, height: 460 })
+    expect(near?.layout).toBeUndefined()
+    expect(near?.changes.size).toBe(0)
+  })
+
+  it('横 1 行を狭めると格子になって折り返し、外の枠も並べ直す（そろえる値はます目にそろえる）', () => {
+    const resized = followFrameResize(lanes(), 'K', { width: 800, height: 260 })
+    expect(resized?.layout).toEqual({ ...ROW, flow: 'grid', columns: 2, stretch: true })
+    const moved = boxes(resized!.changes)
+    expect(moved.L3).toEqual([40, 260, 340, 180])
+    expect(moved.r).toEqual([80, 300, 260, 100])
+    expect(moved.K).toEqual([0, 0, 800, 480])
+  })
+
+  it('横 1 行を広げても、全部が 1 行に入るなら横 1 行のまま', () => {
+    expect(followFrameResize(lanes(), 'K', { width: 1600, height: 260 })?.layout).toBeUndefined()
+  })
+
+  it('値のない枠・カードには null を返す（今までどおり followResize で扱う）', () => {
+    expect(followFrameResize(column(), 'a', { width: 400, height: 100 })).toBeNull()
+    const plain = board(frame('U', 0, 0, 340, 200), card('a', 40, 40))
+    expect(followFrameResize(plain, 'U', { width: 700, height: 200 })).toBeNull()
+  })
+})
+
+describe('格子の中へ落とす・足す', () => {
+  // 格子 2 列の枠 G：a・b / c・d（260×100）。枠の外にカード n（高さ 60）
+  const grid = (): Board =>
+    board(
+      frame('G', 0, 0, 640, 320, { ...COLUMN, flow: 'grid', columns: 2 }),
+      card('a', 40, 40),
+      card('b', 340, 40),
+      card('c', 40, 180),
+      card('d', 340, 180),
+      card('n', 800, 100, 60)
+    )
+
+  it('ポインタの高さの行で、真ん中がポインタより左にあるものの後ろに入れ、後ろを送って折り返す', () => {
+    const changes = followDrop(grid(), new Map([['n', { x: 200, y: 200 }]]), { x: 330, y: 230 })
+    expect(boxes(changes)).toEqual({
+      n: [340, 180, 260, 60],
+      d: [40, 320, 260, 100],
+      G: [0, 0, 640, 460]
+    })
+  })
+
+  it('行と行の間なら近い方の行、一番下の行より下なら一番下の行に入れる', () => {
+    const between = followDrop(grid(), new Map([['n', { x: 0, y: 0 }]]), { x: 100, y: 170 })
+    expect(boxes(between).n).toEqual([40, 180, 260, 60])
+    const below = followDrop(grid(), new Map([['n', { x: 0, y: 0 }]]), { x: 620, y: 310 })
+    expect(boxes(below).n).toEqual([40, 320, 260, 60])
+  })
+
+  it('同じ格子の中で動かすと並べ替える', () => {
+    // d を a と b の間へ
+    const changes = followDrop(grid(), new Map([['d', { x: 200, y: 40 }]]), { x: 330, y: 90 })
+    expect(boxes(changes)).toEqual({
+      d: [340, 40, 260, 100],
+      b: [40, 180, 260, 100],
+      c: [340, 180, 260, 100]
+    })
+  })
+
+  it('格子の中に足すと、その位置の順で入れる', () => {
+    const changes = followAdd(grid(), [card('N', 0, 0, 60)], { x: 100, y: 230 })
+    expect(boxes(changes).N).toEqual([40, 180, 260, 60])
+    expect(boxes(changes).c).toEqual([340, 180, 260, 100])
+    expect(boxes(changes).d).toEqual([40, 320, 260, 100])
+  })
+})
+
 describe('人が値で表せない置き方をしたとき：自由な置き方に切り替える', () => {
   // 値のある横 1 行・そろえる値の枠 K に、値のある縦 1 列のレーン L1・L2
   const lanes = (): Board =>
@@ -232,47 +347,6 @@ describe('人が値で表せない置き方をしたとき：自由な置き方�
       frame('L2', 420, 40, 340, 180, COLUMN),
       card('q', 460, 80)
     )
-
-  it('値のある枠そのものの大きさを変えたら、その枠を切り替える', () => {
-    expect(framesFreedByResize(column(), 'V', { width: 600, height: 460 })).toEqual(['V'])
-  })
-
-  it('大きさが変わらなかったとき・カード・値のない枠・自由な置き方の枠は切り替えない', () => {
-    const others = board(
-      frame('V', 0, 0, 340, 460, COLUMN),
-      frame('U', 500, 0, 340, 200),
-      frame('F', 900, 0, 340, 200, { flow: 'free' }),
-      card('a', 40, 40)
-    )
-    expect(framesFreedByResize(others, 'V', { width: 340, height: 460 })).toEqual([])
-    expect(framesFreedByResize(others, 'a', { width: 400, height: 100 })).toEqual([])
-    expect(framesFreedByResize(others, 'U', { width: 600, height: 200 })).toEqual([])
-    expect(framesFreedByResize(others, 'F', { width: 600, height: 200 })).toEqual([])
-  })
-
-  it('切り替えた一番上の枠は、中身を並べ直さない', () => {
-    const freed = withFreeLayout(column(), ['V'])
-    expect(freed.nodes.find((node) => node.id === 'V')).toMatchObject({ layout: { flow: 'free' } })
-    expect(followResize(freed, 'V', { width: 600, height: 460 })).toBeNull()
-  })
-
-  it('値のある枠の中のレーンを切り替えて広げると、外の枠は並べ直し、レーンの中は動かさない', () => {
-    const freed = withFreeLayout(lanes(), ['L1'])
-    expect(boxes(followResize(freed, 'L1', { width: 500, height: 180 }))).toEqual({
-      L1: [40, 40, 500, 180],
-      L2: [580, 40, 340, 180],
-      q: [620, 80, 260, 100],
-      K: [0, 0, 960, 260]
-    })
-  })
-
-  it('切り替えたレーンを高くすると、ほかのレーンの高さもそろう', () => {
-    const freed = withFreeLayout(lanes(), ['L1'])
-    const moved = boxes(followResize(freed, 'L1', { width: 340, height: 300 }))
-    expect(moved.L2[3]).toBe(300)
-    expect(moved.K[3]).toBe(380)
-    expect(moved.p).toBeUndefined()
-  })
 
   it('揃えて動かしたら、動いたものがじかに入っている値のある枠を切り替える', () => {
     expect(framesFreedByMove(column(), new Set(['b']))).toEqual(['V'])

@@ -4,14 +4,21 @@
 // - ドラッグを離したら、ポインタの下の一番内側の枠を落とす先にする。値のある枠なら、ポインタの位置の順で並びに入れる。
 //   値のある枠から抜いたものは、抜けた枠を詰める。値のない所の出し入れは今までどおり（落とした位置のまま、詰めない）
 // - 値のある枠の中のカードや値のない枠の大きさが変わったら、並べ直す
+// - 値のある枠そのものの幅を変えたら、幅に一番近くなる列の数にする（1 列なら縦 1 列、ほかは格子）。大きさは中身で決まる
 // - 値のある枠の中に足したら（ダブルクリック・下のバー・貼り付け）、その位置の順で並びに入れる
 // - 値のある枠の中のものを消したら詰める。枠を消したときは中身を残し、外の値のある枠の並びに入れる
 // 値のある枠に関わらない操作には何もしない（null を返す。アプリは今までどおりに保存する）
-// 人が値で表せない置き方をしたとき（値のある枠そのものの大きさを変えた・値のある枠の中を揃えた）は、
-// 並べ直さずに、その枠を自由な置き方の値に切り替える（人の置き方を優先する）
+// 人が値で表せない置き方をしたとき（値のある枠の中を揃えた）は、並べ直さずに、その枠を自由な置き方の値に切り替える
+// （人の置き方を優先する）
 
 import type { BoardEdit, Geometry, SetFrameLayoutEdit, SetGeometryEdit } from './board-edit'
-import { isFlowLayout, type Board, type BoardNode, type FreeFrameLayout } from './board-model'
+import {
+  gridColumns,
+  type Board,
+  type BoardNode,
+  type FlowFrameLayout,
+  type FreeFrameLayout
+} from './board-model'
 import { FlowLayout, type ContainerId } from './flow-layout'
 
 /** 盤面の座標の点 */
@@ -24,6 +31,9 @@ export interface Point {
 export type GeometryChanges = Map<string, Geometry>
 
 type Axis = 'x' | 'y'
+
+/** 値のある枠の並びの種類：横 1 行（x）、縦 1 列（y）、格子（grid） */
+type FlowKind = Axis | 'grid'
 
 /** ドラッグを離したとき。before は動かし始める前の盤面、moved は動かしたノード（枠と一緒に動いた中身も）の
  * 離したときの左上、point は離したときのポインタの位置。値のある枠から抜くか、値のある枠に落としたときだけ並べ直す */
@@ -39,25 +49,25 @@ export function followDrop(
   if (units.length === 0) return null
   const skip = new Set(units.flatMap((id) => [id, ...layout.descendants(id)]))
   const target = frameAt(layout, point, skip)
-  const targetAxis = flowAxis(layout, target)
-  if (targetAxis === undefined && !units.some((id) => inFlowFrame(layout, id))) return null
+  const kind = flowKind(layout, target)
+  if (kind === undefined && !units.some((id) => inFlowFrame(layout, id))) return null
   // 入れる順番は、抜く前の位置で決める（抜いて詰まった後の位置と比べると、少し動かしただけで並べ替わるため）
-  const start = targetAxis === undefined ? 0 : indexAt(layout, target, point, targetAxis, skip)
+  const start = kind === undefined ? 0 : indexAt(layout, target, point, kind, skip)
 
   for (const id of units) takeOut(layout, id)
-  if (targetAxis === undefined) {
+  if (kind === undefined) {
     // 値のない所へ落としたものは、落とした位置のまま
     for (const id of units) {
       const at = moved.get(id)!
       layout.moveTo(id, at.x, at.y)
     }
   } else {
-    // 並びには、落とした位置の順（並びの向きの真ん中の順）に入れる
-    const droppedCenter = (id: string): number => {
-      const node = layout.node(id)!
-      return moved.get(id)![targetAxis] + (targetAxis === 'x' ? node.width : node.height) / 2
+    // 並びには、落とした位置の順（並びの向きの真ん中の順。格子は読む順）に入れる
+    const dropped = (id: string): Geometry => {
+      const { width, height } = layout.node(id)!
+      return { ...moved.get(id)!, width, height }
     }
-    const ordered = [...units].sort((a, b) => droppedCenter(a) - droppedCenter(b))
+    const ordered = [...units].sort((a, b) => compareIn(kind, dropped(a), dropped(b)))
     ordered.forEach((id, index) => layout.insert(id, target, start + index))
   }
   return changesFrom(before, layout)
@@ -76,6 +86,45 @@ export function followResize(
   return changesFrom(before, layout)
 }
 
+/** 値のある枠そのものの大きさを変え終えたとき。幅が変わったら、中身にぴったりの幅が一番近くなる列の数にして
+ * （1 列なら縦 1 列、横 1 行の枠で全部が 1 行に入るなら横 1 行のまま、ほかは格子）、値どおりに並べ直す。
+ * 大きさは中身で決まるので、高さだけを変えても戻る。外側に値のある枠があれば、外側も並べ直す。
+ * layout は変えた値（変わらなければ省く）。値のある枠でなければ null */
+export function followFrameResize(
+  before: Board,
+  id: string,
+  size: { width: number; height: number }
+): { changes: GeometryChanges; layout?: FlowFrameLayout } | null {
+  const layout = new FlowLayout(before)
+  const current = layout.flowLayoutOf(id)
+  const node = layout.node(id)
+  if (current === undefined || node === undefined) return null
+  const next = size.width === node.width ? current : layoutForWidth(layout, id, current, size.width)
+  layout.applyLayout(id, next)
+  return { changes: changesFrom(before, layout), ...(next === current ? {} : { layout: next }) }
+}
+
+/** 値のある枠 id を幅 width にしたときの値。変わらなければ current をそのまま返す */
+function layoutForWidth(
+  layout: FlowLayout,
+  id: string,
+  current: FlowFrameLayout,
+  width: number
+): FlowFrameLayout {
+  const count = layout.children(id).length
+  if (count === 0) return current
+  const columns = layout.columnsForWidth(id, width)
+  const spacing = {
+    gap: current.gap,
+    padding: current.padding,
+    ...(current.stretch === true ? { stretch: true as const } : {})
+  }
+  if (columns === 1) return current.flow === 'column' ? current : { flow: 'column', ...spacing }
+  if (current.flow === 'row' && columns >= count) return current
+  if (current.flow === 'grid' && gridColumns(current) === columns) return current
+  return { flow: 'grid', columns, ...spacing }
+}
+
 /** 足したとき（ダブルクリック・下のバー・貼り付け）。before は足す前の盤面、added は足すもの（貼った枠の中身も）、
  * point は足した所（ダブルクリックした所・貼った真ん中など）。値のある枠の中に足したときだけ、その位置の順で並びに入れる */
 export function followAdd(
@@ -91,15 +140,15 @@ export function followAdd(
   const layout = new FlowLayout({ nodes: [...before.nodes, ...apart], edges: before.edges })
   const addedIds = new Set(added.map((node) => node.id))
   const target = frameAt(layout, point, addedIds)
-  const axis = flowAxis(layout, target)
-  if (axis === undefined) return null
+  const kind = flowKind(layout, target)
+  if (kind === undefined) return null
 
   // 足したものの中で一番外側のもの（貼った枠の中身は、枠と一緒に動くだけ）
   const units = added
     .filter((node) => layout.node(node.id) !== undefined && layout.parentOf(node.id) === undefined)
-    .sort((a, b) => center(a, axis) - center(b, axis))
+    .sort((a, b) => compareIn(kind, a, b))
     .map((node) => node.id)
-  const start = indexAt(layout, target, point, axis, addedIds)
+  const start = indexAt(layout, target, point, kind, addedIds)
   for (const id of units) layout.release(id)
   units.forEach((id, index) => layout.insert(id, target, start + index))
   return changesFrom(before, layout)
@@ -126,19 +175,6 @@ export function followRemove(before: Board, ids: readonly string[]): GeometryCha
 /** 人が値で表せない置き方をした枠に付ける値 */
 const freeLayout = (): FreeFrameLayout => ({ flow: 'free' })
 
-/** 大きさを変え終えたとき、自由な置き方に切り替える枠。値のある枠そのものの大きさを変えたら、その枠。
- * 値のある枠は大きさが中身で決まるので、人が決めた大きさと、その後の置き方を守るために切り替える
- * （値を外すだけだと、Claude が中身を変えたときに今の並びに合う値が付き直り、縮んで広げた分が消えるため） */
-export function framesFreedByResize(
-  before: Board,
-  id: string,
-  size: { width: number; height: number }
-): string[] {
-  const node = before.nodes.find((each) => each.id === id)
-  if (node?.type !== 'group' || !isFlowLayout(node.layout)) return []
-  return node.width === size.width && node.height === size.height ? [] : [id]
-}
-
 /** 揃えて動かしたとき、自由な置き方に切り替える枠。動いたもの（moved。動いた枠の中身も）がじかに入っている値のある枠
  * （その枠も動いたなら、中身は枠と一緒に動いただけなので除く）。揃えた位置は値どおりの並びでは表せないため */
 export function framesFreedByMove(before: Board, moved: ReadonlySet<string>): string[] {
@@ -149,17 +185,6 @@ export function framesFreedByMove(before: Board, moved: ReadonlySet<string>): st
     if (parent !== undefined && !moved.has(parent) && inFlowFrame(layout, id)) frames.add(parent)
   }
   return [...frames]
-}
-
-/** frames の枠を自由な置き方の値にした盤面（ほかは同じ） */
-export function withFreeLayout(board: Board, frames: readonly string[]): Board {
-  const ids = new Set(frames)
-  return {
-    ...board,
-    nodes: board.nodes.map((node) =>
-      node.type === 'group' && ids.has(node.id) ? { ...node, layout: freeLayout() } : node
-    )
-  }
 }
 
 /** frames の枠を自由な置き方の値にする編集 */
@@ -200,11 +225,17 @@ function frameAt(layout: FlowLayout, point: Point, skip: ReadonlySet<string>): C
   }
 }
 
-/** 入れ物が並べる値のある枠なら、並びの向きの軸（横 1 行なら x、縦 1 列なら y）。違えば undefined */
-function flowAxis(layout: FlowLayout, container: ContainerId): Axis | undefined {
+/** 入れ物が並べる値のある枠なら、並びの種類（横 1 行なら x、縦 1 列なら y、格子なら grid）。違えば undefined */
+function flowKind(layout: FlowLayout, container: ContainerId): FlowKind | undefined {
   const flowLayout = layout.flowLayoutOf(container)
   if (flowLayout === undefined) return undefined
-  return flowLayout.flow === 'row' ? 'x' : 'y'
+  return flowLayout.flow === 'row' ? 'x' : flowLayout.flow === 'grid' ? 'grid' : 'y'
+}
+
+/** 並びの順に比べる：横 1 行・縦 1 列は並びの向きの真ん中、格子は読む順（真ん中の高さ、同じなら真ん中の左右） */
+function compareIn(kind: FlowKind, a: Geometry, b: Geometry): number {
+  if (kind !== 'grid') return center(a, kind) - center(b, kind)
+  return center(a, 'y') - center(b, 'y') || center(a, 'x') - center(b, 'x')
 }
 
 /** id が並べる値のある枠にじかに入っているか */
@@ -219,17 +250,40 @@ function takeOut(layout: FlowLayout, id: string): void {
 }
 
 /** 値のある枠 target の中で、point の位置に入れるときの番号（skip のものを抜いた並びでの番号）。
- * 真ん中がポインタより手前にあるものの後ろに入れる */
+ * 縦 1 列・横 1 行は、真ん中がポインタより手前にあるものの後ろに入れる。格子は、ポインタの高さの行
+ * （行と行の間なら近い方。一番下の行より下なら一番下の行）で、真ん中がポインタより左にあるものの後ろに入れる */
 function indexAt(
   layout: FlowLayout,
   target: ContainerId,
   point: Point,
-  axis: Axis,
+  kind: FlowKind,
   skip: ReadonlySet<string>
 ): number {
-  return layout
-    .children(target)
-    .filter((id) => !skip.has(id) && center(layout.node(id)!, axis) < point[axis]).length
+  const ids = layout.children(target).filter((id) => !skip.has(id))
+  if (kind !== 'grid') {
+    return ids.filter((id) => center(layout.node(id)!, kind) < point[kind]).length
+  }
+  // 並びの順に見て、前の行と縦の範囲が重ならなければ次の行とする
+  const rows: { ids: string[]; top: number; bottom: number }[] = []
+  for (const id of ids) {
+    const box = layout.node(id)!
+    const row = rows.at(-1)
+    if (row !== undefined && box.y < row.bottom) {
+      row.ids.push(id)
+      row.bottom = Math.max(row.bottom, box.y + box.height)
+    } else {
+      rows.push({ ids: [id], top: box.y, bottom: box.y + box.height })
+    }
+  }
+  let index = 0
+  for (const [rowIndex, row] of rows.entries()) {
+    const next = rows[rowIndex + 1]
+    if (next === undefined || point.y < (row.bottom + next.top) / 2) {
+      return index + row.ids.filter((id) => center(layout.node(id)!, 'x') < point.x).length
+    }
+    index += row.ids.length
+  }
+  return index
 }
 
 /** id の入っている枠（外側へたどる）のどれかが ids にあるか */

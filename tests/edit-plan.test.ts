@@ -703,6 +703,54 @@ describe('planEdits：layout（並べ方の値を変える）', () => {
   })
 })
 
+describe('planEdits：align（揃える）', () => {
+  const box = (board: Board, id: string): number[] => {
+    const node = board.nodes.find((each) => each.id === id)!
+    return [node.x, node.y, node.width, node.height]
+  }
+
+  it('盤面の一番上の枠の上端を揃え、中身も一緒に動かす。ほかのものは動かさない', () => {
+    const nodes = [
+      frame('A', 0, 40, 340, 200, 'A'),
+      card('a1', 40, 80),
+      frame('B', 400, 0, 340, 200, 'B'),
+      frame('C', 800, 80, 340, 200, 'C'),
+      card('far', 0, 600)
+    ]
+    const { board, plan } = run(nodes, '{"op": "align", "items": ["A", "B", "C"], "to": "top"}')
+    expect(['A', 'B', 'C'].map((id) => box(board, id)[1])).toEqual([0, 0, 0])
+    expect(box(board, 'a1')).toEqual([40, 40, 260, 80])
+    expect(box(board, 'far')).toEqual([0, 600, 260, 80])
+    expect(plan.counts.aligned).toBe(2)
+    expect(plan.counts.reflowed).toBe(0)
+  })
+
+  it('等間隔は、最初と最後を動かさずに間の隙間を同じにする', () => {
+    const nodes = [card('a', 0, 0), card('b', 300, 0), card('c', 1000, 0)]
+    const { board } = run(nodes, '{"op": "align", "items": ["a", "b", "c"], "to": "distribute-x"}')
+    expect(['a', 'b', 'c'].map((id) => box(board, id)[0])).toEqual([0, 500, 1000])
+  })
+
+  it('違う所に入っているもの・並びの中・揃えると新しく重なるものは止める', () => {
+    const nodes = [
+      frame('f', 0, 0, 340, 300, '列'),
+      card('a', 40, 40),
+      card('b', 40, 160),
+      card('x', 600, 0),
+      card('y', 600, 200)
+    ]
+    expect(failure(nodes, '{"op": "align", "items": ["a", "x"], "to": "left"}')).toBe(
+      '1 番目の操作（align）：items は同じ所にじかに入っているものにしてください（カード a（## a）は枠「列」（f）、カード x（## x）は盤面の一番上に入っています）'
+    )
+    expect(failure(nodes, '{"op": "align", "items": ["a", "b"], "to": "left"}')).toBe(
+      '1 番目の操作（align）：枠「列」（f）は縦 1 列なので、align は使えません。align は自由な置き方の所で使います（並びをそろえるときは layout）'
+    )
+    expect(failure(nodes, '{"op": "align", "items": ["x", "y"], "to": "top"}')).toBe(
+      '1 番目の操作（align）：揃えるとカード y（## y）とカード x（## x）が重なるので、揃えません'
+    )
+  })
+})
+
 describe('measureRequests', () => {
   it('新しいカードは新しいカードの幅で、文を変えるカードはそのカードの幅で測る。同じものは 1 つ', () => {
     const ops = readEditOps(

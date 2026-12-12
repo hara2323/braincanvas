@@ -71,7 +71,7 @@ describe('readEditOps', () => {
     )
     expect(error('[{"op": "put"')).toBe('操作の配列が JSON として読めません')
     expect(error('{"op": "move", "id": "c"}')).toBe(
-      '1 番目の操作：op は frame・put・delete・text・color・rename・line・layout・resize のどれかにしてください'
+      '1 番目の操作：op は frame・put・delete・text・color・rename・line・layout・resize・align のどれかにしてください'
     )
     expect(error('{"op": "put", "into": "f", "items": ["c"]}')).toBe(
       '1 番目の操作：put には書けない項目があります：into'
@@ -130,6 +130,30 @@ describe('readEditOps', () => {
       ok: false,
       error: '1 番目の操作：width か height を書いてください'
     })
+  })
+
+  it('align：items と to を読む。to がない・知らない揃え方・数が足りないものは止める', () => {
+    expect(readEditOps('{"op": "align", "items": ["a", "b"], "to": "top"}')).toEqual({
+      ok: true,
+      ops: [{ op: 'align', items: ['a', 'b'], to: 'top' }]
+    })
+    const error = (source: string): string | undefined => {
+      const result = readEditOps(source)
+      return result.ok ? undefined : result.error
+    }
+    expect(error('{"op": "align", "items": ["a", "b"]}')).toBe('1 番目の操作：to がありません')
+    expect(error('{"op": "align", "items": ["a", "b"], "to": "middle"}')).toMatch(
+      /^1 番目の操作：to は "left"・"center-x"・.+ のどれかにしてください$/
+    )
+    expect(error('{"op": "align", "items": ["a"], "to": "left"}')).toBe(
+      '1 番目の操作：left で揃えるには、items を 2 つ以上書いてください'
+    )
+    expect(error('{"op": "align", "items": ["a", "b"], "to": "distribute-y"}')).toBe(
+      '1 番目の操作：distribute-y で揃えるには、items を 3 つ以上書いてください'
+    )
+    expect(error('{"op": "align", "items": ["a", 1], "to": "left"}')).toBe(
+      '1 番目の操作：items の 2 番目は、今あるものを指す文字にしてください'
+    )
   })
 
   it('layout：読めない値と、自由な置き方に間隔などを添えたものは止める', () => {

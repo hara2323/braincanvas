@@ -47,6 +47,7 @@ const EDIT_HELP = `使い方: braincanvas edit <盤面ファイル> [--dry-run] 
   line    from, to, label?, arrow?, color?, key?  線を足す。arrow は "to"（既定）・"from"・"both"・"none"
   layout  id, flow?, gap?, padding?, stretch?     枠の並べ方の値を変え、すぐ値どおりに並べ直す。flow は "column"・"row"・"free"（下の「並べ方の値」）
   resize  id, width?, height?                     カードの幅（高さは中身に合わせて測り直す）か、並べる値のない枠の幅・高さを変える。下限はカードの幅 120、枠 160×100。中身がはみ出す大きさには縮めない
+  align   items, to                               同じ自由な置き方の所にじかに入っているものを揃える（中身ごと動かす）。to は "left"・"center-x"・"right"・"top"・"center-y"・"bottom"・"distribute-x"・"distribute-y"（distribute は 3 つ以上）。揃えると新しく重なるなら止める
 
 位置（どれか 1 つ。省くと "at": "end"）
   "at": "start" か "end"                          並びの先頭か末尾。自由な置き方の所では、全部の上か下

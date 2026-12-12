@@ -4,7 +4,8 @@
 // （入れた・抜いた・消した・中のカードの文を変えた）、今の並びに合う値を付けて並べ直す。
 // どれか 1 つの操作でも当てられなければ、どれも当てずに、わけを返す
 
-import { createId, sameJson, type BoardEdit } from './board-edit'
+import { alignNodes } from './align-nodes'
+import { boxesOverlap, createId, sameJson, type BoardEdit, type Geometry } from './board-edit'
 import {
   DEFAULT_LAYOUT_SPACING,
   type Board,
@@ -69,6 +70,7 @@ export interface EditCounts {
   colors: number
   renames: number
   resized: number
+  aligned: number
   /** 操作で直に動かしたもの以外で、ずらしたか大きさを合わせたもの */
   reflowed: number
 }
@@ -160,6 +162,7 @@ class Planner {
     colors: 0,
     renames: 0,
     resized: 0,
+    aligned: 0,
     reflowed: 0
   }
   private readonly newId: (used: ReadonlySet<string>) => string
@@ -195,6 +198,8 @@ class Planner {
         return this.setLayout(op)
       case 'resize':
         return this.resize(op)
+      case 'align':
+        return this.alignItems(op)
       case 'line':
         return this.addLine(op)
     }
@@ -538,6 +543,57 @@ class Planner {
         return `${describe(frame)}の${reason}${name} は ${least} 以上にしてください`
       }
     }
+    return undefined
+  }
+
+  /** 同じ自由な置き方の所にじかに入っているものを、アプリの揃えるボタンと同じ決まりで揃える（中身ごと動かす）。
+   * 揃えると、前は重なっていなかったものどうしが重なるなら止める */
+  private alignItems(op: Extract<EditOp, { op: 'align' }>): string | undefined {
+    const ids: string[] = []
+    for (const item of op.items) {
+      const found = this.resolveNode(item)
+      if (typeof found === 'object') return found.error
+      if (ids.includes(found))
+        return `${describe(this.layout.node(found)!)}が items に 2 回あります`
+      ids.push(found)
+    }
+    const container = this.layout.parentOf(ids[0])
+    const outsider = ids.find((id) => this.layout.parentOf(id) !== container)
+    if (outsider !== undefined) {
+      return `items は同じ所にじかに入っているものにしてください（${describe(this.layout.node(ids[0])!)}は${this.placeName(container)}、${describe(this.layout.node(outsider)!)}は${this.placeName(this.layout.parentOf(outsider))}に入っています）`
+    }
+    const flow = this.layout.flowOf(container)
+    if (flow !== 'free') {
+      return `${this.placeName(container)}は${flow === 'row' ? '横 1 行' : '縦 1 列'}なので、align は使えません。align は自由な置き方の所で使います（並びをそろえるときは layout）`
+    }
+    const moved = alignNodes(
+      ids.map((id) => {
+        const node = this.layout.node(id)!
+        const { x, y, width, height } = node
+        return { id, x, y, width, height, frame: node.type === 'group' }
+      }),
+      [],
+      op.to
+    )
+    const before = (id: string): Geometry => {
+      const { x, y, width, height } = this.layout.node(id)!
+      return { x, y, width, height }
+    }
+    const after = (id: string): Geometry => ({ ...before(id), ...moved.get(id) })
+    for (const id of moved.keys()) {
+      for (const other of this.layout.children(container)) {
+        if (other === id || (moved.has(other) && other < id)) continue
+        if (boxesOverlap(after(id), after(other)) && !boxesOverlap(before(id), before(other))) {
+          return `揃えると${describe(this.layout.node(id)!)}と${describe(this.layout.node(other)!)}が重なるので、揃えません`
+        }
+      }
+    }
+    for (const [id, to] of moved) {
+      this.layout.moveTo(id, to.x, to.y)
+      for (const each of [id, ...this.layout.descendants(id)]) this.direct.add(each)
+    }
+    this.touch(...ids)
+    this.counts.aligned += moved.size
     return undefined
   }
 

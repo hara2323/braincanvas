@@ -66,6 +66,7 @@ function summarize(plan: EditPlan): string {
     ['色を変えたもの', counts.colors],
     ['名前を変えた枠', counts.renames],
     ['大きさを変えたもの', counts.resized],
+    ['揃えたもの', counts.aligned],
     ['ずらしたか大きさを合わせたもの', counts.reflowed]
   ]
   return parts

@@ -2,6 +2,7 @@
 // 知らない操作・知らない項目・型の違う値が 1 つでもあれば、どれも当てずに止める（書き間違いで違う所に書かないように）。
 // ノードや線は、id・同じ操作の並びで作ったものの仮の名前（key）・枠の名前で指す（どれを指すかは edit-plan が決める）
 
+import { ALIGN_MODES, canAlign, type AlignMode } from './align-nodes'
 import { isCanvasColor, type CanvasColor } from './board-model'
 
 /** 相手との位置。after・before は並びの後か前、above・below・leftOf・rightOf は相手の上・下・左・右 */
@@ -51,6 +52,7 @@ export type EditOp =
       stretch?: boolean
     }
   | { op: 'resize'; id: string; width?: number; height?: number }
+  | { op: 'align'; items: string[]; to: AlignMode }
   | {
       op: 'line'
       from: string
@@ -75,7 +77,8 @@ export const OP_FIELDS: Record<EditOp['op'], readonly string[]> = {
   rename: ['id', 'label'],
   line: ['from', 'to', 'label', 'color', 'arrow', 'key'],
   layout: ['id', 'flow', 'gap', 'padding', 'stretch'],
-  resize: ['id', 'width', 'height']
+  resize: ['id', 'width', 'height'],
+  align: ['items', 'to']
 }
 
 export const ARROWS: readonly string[] = ['to', 'from', 'both', 'none'] satisfies LineArrow[]
@@ -209,6 +212,17 @@ function buildOp(name: EditOp['op'], read: FieldReader): EditOp {
       if (width === undefined && height === undefined) read.fail('width か height を書いてください')
       return { op: 'resize', id, ...optional('width', width), ...optional('height', height) }
     }
+    case 'align': {
+      const items = read.names('items')
+      const to = read.oneOf<AlignMode>('to', ALIGN_MODES)
+      if (to === undefined) read.fail('to がありません')
+      else if (!canAlign(to, items.length)) {
+        read.fail(
+          `${to} で揃えるには、items を ${to.startsWith('distribute') ? 3 : 2} つ以上書いてください`
+        )
+      }
+      return { op: 'align', items, to: to ?? 'left' }
+    }
     case 'line':
       return {
         op: 'line',
@@ -273,6 +287,22 @@ class FieldReader {
       return false
     }
     return value
+  }
+
+  /** 何かを指す名前の配列（1 つ以上） */
+  names(key: string): string[] {
+    const value = this.value[key]
+    if (!Array.isArray(value) || value.length === 0) {
+      this.fail(`${key} は 1 つ以上の要素の配列にしてください`)
+      return []
+    }
+    return value.map((item, index) => {
+      if (typeof item !== 'string' || item.trim() === '') {
+        this.fail(`${key} の ${index + 1} 番目は、今あるものを指す文字にしてください`)
+        return ''
+      }
+      return item
+    })
   }
 
   /** values のどれかの文字（省けば undefined） */

@@ -260,6 +260,17 @@ export class FlowLayout {
     this.childResized(id, before)
   }
 
+  /** ノードを x・y へ動かし（中身ごと）、入れ物の大きさを合わせる。ほかのものはずらさない（自由な置き方の所で使う） */
+  moveTo(id: string, x: number, y: number): void {
+    const node = this.nodes.get(id)
+    if (node === undefined) return
+    const container = this.parents.get(id)
+    this.rememberChain(container)
+    this.anchors.delete(id)
+    this.shift(id, x - node.x, y - node.y)
+    this.fit(container)
+  }
+
   /** 枠の左上から、中身の一番右と一番下までの幅と高さ。中身がなければ undefined */
   contentExtent(frameId: string): { width: number; height: number } | undefined {
     const frame = this.nodes.get(frameId)!

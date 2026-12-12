@@ -235,15 +235,33 @@ describe('followFrameResize：値のある枠そのものの大きさを変え�
       card('r', 840, 80)
     )
 
-  it('縦 1 列の枠を広げると、幅に一番近い列の数の格子にし、中身にぴったりの大きさにする', () => {
+  it('縦 1 列の枠を広げると、幅に一番近い列の数の列ごとに積むにし、中身は動かさず右に空の列を足す', () => {
     const resized = followFrameResize(column(), 'V', { width: 560, height: 460 })
-    expect(resized?.layout).toEqual({ flow: 'grid', columns: 2, gap: 40, padding: 40 })
+    expect(resized?.layout).toEqual({ flow: 'stacks', columns: 2, gap: 40, padding: 40 })
     expect(boxes(resized!.changes)).toEqual({
-      b: [340, 40, 260, 100],
-      c: [40, 180, 260, 100],
-      V: [0, 0, 640, 320],
+      V: [0, 0, 640, 460],
       // 枠の右にあって縦の範囲が重なるものは、伸びた分だけ右へずれる（edit と同じ）
       n: [800, 100, 260, 60]
+    })
+  })
+
+  it('列ごとに積むの幅を変えると列の数を変え、1 列になれば縦 1 列に戻す（中身は左の列から順に）', () => {
+    // 左の列に a・c、右の列に b
+    const stacked = (): Board =>
+      board(
+        frame('V', 0, 0, 640, 320, { ...COLUMN, flow: 'stacks', columns: 2 }),
+        card('a', 40, 40),
+        card('c', 40, 180),
+        card('b', 340, 40)
+      )
+    const wider = followFrameResize(stacked(), 'V', { width: 900, height: 320 })
+    expect(wider?.layout).toEqual({ ...COLUMN, flow: 'stacks', columns: 3 })
+    expect(boxes(wider!.changes)).toEqual({ V: [0, 0, 940, 320] })
+    const narrow = followFrameResize(stacked(), 'V', { width: 400, height: 320 })
+    expect(narrow?.layout).toEqual(COLUMN)
+    expect(boxes(narrow!.changes)).toEqual({
+      b: [40, 320, 260, 100],
+      V: [0, 0, 340, 460]
     })
   })
 
@@ -289,6 +307,58 @@ describe('followFrameResize：値のある枠そのものの大きさを変え�
     expect(followFrameResize(column(), 'a', { width: 400, height: 100 })).toBeNull()
     const plain = board(frame('U', 0, 0, 340, 200), card('a', 40, 40))
     expect(followFrameResize(plain, 'U', { width: 700, height: 200 })).toBeNull()
+  })
+})
+
+describe('列ごとに積む枠の中へ落とす・足す', () => {
+  // 列ごとに積む 2 列の枠 S：左の列に a・b・c、右の列に d（260×100）。枠の外にカード n（高さ 60）
+  const stacked = (): Board =>
+    board(
+      frame('S', 0, 0, 640, 460, { ...COLUMN, flow: 'stacks', columns: 2 }),
+      card('a', 40, 40),
+      card('b', 40, 180),
+      card('c', 40, 320),
+      card('d', 340, 40),
+      card('n', 800, 100, 60)
+    )
+
+  it('ポインタの下の列の、真ん中がポインタより上にあるものの後ろに入れる', () => {
+    const changes = followDrop(stacked(), new Map([['n', { x: 380, y: 170 }]]), { x: 420, y: 200 })
+    expect(boxes(changes)).toEqual({ n: [340, 180, 260, 60] })
+  })
+
+  it('別の列へ動かすと、抜けた列を詰め、入れた列の後ろを送る', () => {
+    const changes = followDrop(stacked(), new Map([['c', { x: 360, y: 10 }]]), { x: 420, y: 30 })
+    expect(boxes(changes)).toEqual({
+      c: [340, 40, 260, 100],
+      d: [340, 180, 260, 100],
+      S: [0, 0, 640, 320]
+    })
+  })
+
+  it('右の端の空の列へ落とすと、その列に入れる（縦 1 列を広げて左に 3 つ・右に 1 つにする）', () => {
+    const widened = board(
+      frame('S', 0, 0, 640, 600, { ...COLUMN, flow: 'stacks', columns: 2 }),
+      card('a', 40, 40),
+      card('b', 40, 180),
+      card('c', 40, 320),
+      card('d', 40, 460)
+    )
+    const changes = followDrop(widened, new Map([['d', { x: 360, y: 60 }]]), { x: 480, y: 100 })
+    expect(boxes(changes)).toEqual({ d: [340, 40, 260, 100], S: [0, 0, 640, 460] })
+  })
+
+  it('1 つだけの列の中で少し動かしても、その列のまま（列は詰まらない）', () => {
+    const changes = followDrop(stacked(), new Map([['d', { x: 360, y: 200 }]]), { x: 450, y: 250 })
+    expect(boxes(changes)).toEqual({})
+  })
+
+  it('足したものも、ポインタの下の列のポインタの高さに入れる', () => {
+    const changes = followAdd(stacked(), [card('N', 380, 0, 60)], { x: 450, y: 30 })
+    expect(boxes(changes)).toEqual({
+      N: [340, 40, 260, 60],
+      d: [340, 140, 260, 100]
+    })
   })
 })
 
@@ -473,7 +543,7 @@ describe('withFollowedGeometry：足す編集に並べ直した結果を当て�
 describe('followAutoLayout：右クリックの「自動で並べる」', () => {
   const FREE: FrameLayout = { flow: 'free' }
 
-  it('自由な置き方の枠で横に並んだものがあれば、今の幅に一番近い列の数の格子にし、読む順に並べる', () => {
+  it('自由な置き方の枠で横に並んだものがあれば、今の位置で列に分けた列ごとに積むにし、列ごとに上から積む', () => {
     // a と b が横に、c が a の下にある（人が置いた）
     const placed = board(
       frame('F', 0, 0, 700, 400, FREE),
@@ -482,11 +552,28 @@ describe('followAutoLayout：右クリックの「自動で並べる」', () => 
       card('c', 40, 200)
     )
     const auto = followAutoLayout(placed, 'F')
-    expect(auto?.layout).toEqual({ flow: 'grid', columns: 2, gap: 40, padding: 40 })
+    expect(auto?.layout).toEqual({ flow: 'stacks', columns: 2, gap: 40, padding: 40 })
     expect(boxes(auto!.changes)).toEqual({
       b: [340, 40, 260, 100],
       c: [40, 180, 260, 100],
       F: [0, 0, 640, 320]
+    })
+  })
+
+  it('人が左に 3 つ・右に 1 つ置いた枠は、3 つと 1 つの列のまま並べる', () => {
+    const placed = board(
+      frame('F', 0, 0, 700, 500, FREE),
+      card('a', 40, 40),
+      card('b', 40, 140, 104),
+      card('c', 56, 278),
+      card('d', 340, 40)
+    )
+    const auto = followAutoLayout(placed, 'F')
+    expect(auto?.layout).toEqual({ flow: 'stacks', columns: 2, gap: 40, padding: 40 })
+    expect(boxes(auto!.changes)).toEqual({
+      b: [40, 180, 260, 104],
+      c: [40, 324, 260, 100],
+      F: [0, 0, 640, 464]
     })
   })
 

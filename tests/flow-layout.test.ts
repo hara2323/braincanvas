@@ -782,6 +782,27 @@ describe('FlowLayout：列ごとに積む', () => {
     expect(boxOf(layout, 'S')).toEqual([0, 0, 640, 460])
   })
 
+  it('自由な置き方から列ごとに積むにすると、今の位置で列に分ける（列が多ければ一番右の列の下に入れる）', () => {
+    const placed = (): Board =>
+      board(
+        laid('S', { flow: 'free' }),
+        card('a', 40, 40),
+        card('b', 360, 50),
+        card('c', 40, 200),
+        card('e', 700, 60)
+      )
+    const three = new FlowLayout(placed())
+    three.applyLayout('S', stacks(3))
+    expect(three.stackColumns('S')).toEqual([['a', 'c'], ['b'], ['e']])
+    const two = new FlowLayout(placed())
+    two.applyLayout('S', stacks(2))
+    expect(two.stackColumns('S')).toEqual([
+      ['a', 'c'],
+      ['b', 'e']
+    ])
+    expect(boxOf(two, 'e')).toEqual([340, 180, 260, 100])
+  })
+
   it('列ごとに積むのまま列を減らすと、減った列の中身を一番右の列の下に、列の順に入れる', () => {
     const layout = new FlowLayout(
       board(

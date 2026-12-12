@@ -229,7 +229,8 @@ export class FlowLayout {
     this.flows.set(frameId, layout.flow)
     if (!isFlowLayout(layout)) return
     if (layout.flow === 'stacks' && before?.flow !== 'stacks') {
-      this.setStackColumns(frameId, this.filledStackColumns(frameId))
+      // 値はもう列ごとに積むなので、覚えている列ではなく今の位置で分ける
+      this.setStackColumns(frameId, this.positionStackColumns(frameId))
     }
     if (before?.stretch === true && layout.stretch !== true) {
       for (const id of this.children(frameId)) this.refit(id)
@@ -793,6 +794,11 @@ export class FlowLayout {
     if (this.flowLayoutOf(frameId)?.flow === 'stacks') {
       return this.stackColumns(frameId).filter((ids) => ids.length > 0)
     }
+    return this.positionStackColumns(frameId)
+  }
+
+  /** 枠の中身を、今の位置で列に分けたもの（列の数で丸めない） */
+  private positionStackColumns(frameId: string): string[][] {
     const boxes = this.children(frameId).map((id) => ({ id, ...this.box(id) }))
     return stackColumnsOf(boxes, Number.MAX_SAFE_INTEGER).map((column) =>
       column.map((box) => box.id)

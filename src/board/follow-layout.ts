@@ -1,10 +1,12 @@
 // 人がアプリで盤面を触った後に、並べ方の値（layout）のある枠を値どおりに並べ直す。
 // 値のある枠は大きさが中身にぴったりなので、人が入れたり広げたりしたものはそのままだと枠からはみ出し、
 // Claude（outline・edit）には枠の外のものと読まれる。そうならないよう、edit と同じ決まり（FlowLayout）で並べ直す。
-// - ドラッグを離したら、ポインタの下の一番内側の枠を落とす先にする。値のある枠なら、ポインタの位置の順で並びに入れる。
+// - ドラッグを離したら、ポインタの下の一番内側の枠を落とす先にする。値のある枠なら、ポインタの位置の順で並びに入れる
+//   （列ごとに積む枠なら、ポインタの下の列の、ポインタの高さの所）。
 //   値のある枠から抜いたものは、抜けた枠を詰める。値のない所の出し入れは今までどおり（落とした位置のまま、詰めない）
 // - 値のある枠の中のカードや値のない枠の大きさが変わったら、並べ直す
-// - 値のある枠そのものの幅を変えたら、幅に一番近くなる列の数にする（1 列なら縦 1 列、ほかは格子）。大きさは中身で決まる
+// - 値のある枠そのものの幅を変えたら、幅に一番近くなる列の数にする（1 列なら縦 1 列。縦 1 列と列ごとに積むの枠は
+//   列ごとに積む（増えた列は右に空で足す）、横 1 行と格子の枠は格子）。大きさは中身で決まる
 // - 値のある枠の中に足したら（ダブルクリック・下のバー・貼り付け）、その位置の順で並びに入れる
 // - 値のある枠の中のものを消したら詰める。枠を消したときは中身を残し、外の値のある枠の並びに入れる
 // 値のある枠に関わらない操作には何もしない（null を返す。アプリは今までどおりに保存する）
@@ -19,8 +21,8 @@ import {
   type FlowFrameLayout,
   type FreeFrameLayout
 } from './board-model'
-import { flowOf } from './board-tree'
-import { FlowLayout, type ContainerId } from './flow-layout'
+import { flowOf, stackColumnsOf } from './board-tree'
+import { FlowLayout, type ContainerId, type StackSpot } from './flow-layout'
 
 /** 盤面の座標の点 */
 export interface Point {
@@ -33,8 +35,8 @@ export type GeometryChanges = Map<string, Geometry>
 
 type Axis = 'x' | 'y'
 
-/** 値のある枠の並びの種類：横 1 行（x）、縦 1 列（y）、格子（grid） */
-type FlowKind = Axis | 'grid'
+/** 値のある枠の並びの種類：横 1 行（x）、縦 1 列（y）、格子（grid）、列ごとに積む（stacks） */
+type FlowKind = Axis | 'grid' | 'stacks'
 
 /** ドラッグを離したとき。before は動かし始める前の盤面、moved は動かしたノード（枠と一緒に動いた中身も）の
  * 離したときの左上、point は離したときのポインタの位置。値のある枠から抜くか、値のある枠に落としたときだけ並べ直す */
@@ -69,7 +71,7 @@ export function followDrop(
       return { ...moved.get(id)!, width, height }
     }
     const ordered = [...units].sort((a, b) => compareIn(kind, dropped(a), dropped(b)))
-    ordered.forEach((id, index) => layout.insert(id, target, start + index))
+    insertAll(layout, ordered, target, start)
   }
   return changesFrom(before, layout)
 }
@@ -88,7 +90,8 @@ export function followResize(
 }
 
 /** 値のある枠そのものの大きさを変え終えたとき。幅が変わったら、中身にぴったりの幅が一番近くなる列の数にして
- * （1 列なら縦 1 列、横 1 行の枠で全部が 1 行に入るなら横 1 行のまま、ほかは格子）、値どおりに並べ直す。
+ * （1 列なら縦 1 列。縦 1 列と列ごとに積むの枠は列ごとに積む。横 1 行の枠で全部が 1 行に入るなら横 1 行のまま、
+ * ほかは格子）、値どおりに並べ直す。
  * 大きさは中身で決まるので、高さだけを変えても戻る。外側に値のある枠があれば、外側も並べ直す。
  * layout は変えた値（変わらなければ省く）。値のある枠でなければ null */
 export function followFrameResize(
@@ -106,8 +109,8 @@ export function followFrameResize(
 }
 
 /** 右クリックの「自動で並べる」：並べる値のない枠（自由な置き方の値の枠も）に並べる値を付け、すぐ並べ直す。
- * 向きは、中身が縦 1 列・横 1 行に見えればその向き、ほかは今の幅に一番近い列の数の格子（1 列なら縦 1 列）で、
- * 中身は読む順に並べる。間隔と余白は今の並びから決める（edit が値を付けるときと同じ）。
+ * 向きは、中身が縦 1 列・横 1 行に見えればその向き、ほかは列ごとに積む（列は今の位置で分ける。横の範囲が重なるものが
+ * 同じ列。1 列なら縦 1 列）。間隔と余白は今の並びから決める（edit が値を付けるときと同じ）。
  * 大きさが変われば、入っている所もずらす（edit と同じ）。並べる値のある枠・枠でないものには null */
 export function followAutoLayout(
   before: Board,
@@ -123,8 +126,9 @@ export function followAutoLayout(
   if (shape === 'row' || shape === 'column') next = { flow: shape, ...spacing }
   else if (shape === 'empty') next = { flow: 'column', ...spacing }
   else {
-    const columns = layout.columnsForWidth(id, node.width, { flow: 'grid', ...spacing })
-    next = columns === 1 ? { flow: 'column', ...spacing } : { flow: 'grid', columns, ...spacing }
+    const boxes = layout.children(id).map((child) => layout.node(child)!)
+    const columns = stackColumnsOf(boxes, Number.MAX_SAFE_INTEGER).length
+    next = columns === 1 ? { flow: 'column', ...spacing } : { flow: 'stacks', columns, ...spacing }
   }
   layout.applyLayout(id, next)
   return { changes: changesFrom(before, layout), layout: next }
@@ -139,13 +143,20 @@ function layoutForWidth(
 ): FlowFrameLayout {
   const count = layout.children(id).length
   if (count === 0) return current
-  const columns = layout.columnsForWidth(id, width)
   const spacing = {
     gap: current.gap,
     padding: current.padding,
     ...(current.stretch === true ? { stretch: true as const } : {})
   }
-  if (columns === 1) return current.flow === 'column' ? current : { flow: 'column', ...spacing }
+  if (current.flow === 'column' || current.flow === 'stacks') {
+    // 縦 1 列を広げたら列ごとに積む（今の中身は左の列のまま、増えた列は右に空で足す）
+    const stacked = layout.columnsForWidth(id, width, { flow: 'stacks', columns: 1, ...spacing })
+    if (stacked === 1) return current.flow === 'column' ? current : { flow: 'column', ...spacing }
+    if (current.flow === 'stacks' && layoutColumns(current) === stacked) return current
+    return { flow: 'stacks', columns: stacked, ...spacing }
+  }
+  const columns = layout.columnsForWidth(id, width)
+  if (columns === 1) return { flow: 'column', ...spacing }
   if (current.flow === 'row' && columns >= count) return current
   if (current.flow === 'grid' && layoutColumns(current) === columns) return current
   return { flow: 'grid', columns, ...spacing }
@@ -176,7 +187,7 @@ export function followAdd(
     .map((node) => node.id)
   const start = indexAt(layout, target, point, kind, addedIds)
   for (const id of units) layout.release(id)
-  units.forEach((id, index) => layout.insert(id, target, start + index))
+  insertAll(layout, units, target, start)
   return changesFrom(before, layout)
 }
 
@@ -251,17 +262,41 @@ function frameAt(layout: FlowLayout, point: Point, skip: ReadonlySet<string>): C
   }
 }
 
-/** 入れ物が並べる値のある枠なら、並びの種類（横 1 行なら x、縦 1 列なら y、格子なら grid）。違えば undefined */
+/** 入れ物が並べる値のある枠なら、並びの種類（横 1 行なら x、縦 1 列なら y、格子なら grid、列ごとに積むなら stacks）。
+ * 違えば undefined */
 function flowKind(layout: FlowLayout, container: ContainerId): FlowKind | undefined {
   const flowLayout = layout.flowLayoutOf(container)
   if (flowLayout === undefined) return undefined
-  return flowLayout.flow === 'row' ? 'x' : flowLayout.flow === 'grid' ? 'grid' : 'y'
+  if (flowLayout.flow === 'row') return 'x'
+  if (flowLayout.flow === 'column') return 'y'
+  return flowLayout.flow
 }
 
-/** 並びの順に比べる：横 1 行・縦 1 列は並びの向きの真ん中、格子は読む順（真ん中の高さ、同じなら真ん中の左右） */
+/** 並びの順に比べる：横 1 行・縦 1 列は並びの向きの真ん中、格子と列ごとに積むは読む順（真ん中の高さ、同じなら真ん中の左右） */
 function compareIn(kind: FlowKind, a: Geometry, b: Geometry): number {
-  if (kind !== 'grid') return center(a, kind) - center(b, kind)
+  if (kind === 'x' || kind === 'y') return center(a, kind) - center(b, kind)
   return center(a, 'y') - center(b, 'y') || center(a, 'x') - center(b, 'x')
+}
+
+/** ids をこの順で target の start に入れる。列ごとに積む枠なら、2 つ目からは前のものの下に入れる */
+function insertAll(
+  layout: FlowLayout,
+  ids: readonly string[],
+  target: ContainerId,
+  start: number | StackSpot
+): void {
+  ids.forEach((id, index) => {
+    if (typeof start === 'number') {
+      layout.insert(id, target, start + index)
+      return
+    }
+    const previous = index === 0 ? undefined : layout.stackPlace(ids[index - 1])
+    layout.insert(
+      id,
+      target,
+      previous === undefined ? start : { column: previous.column, index: previous.index + 1 }
+    )
+  })
 }
 
 /** id が並べる値のある枠にじかに入っているか */
@@ -277,14 +312,16 @@ function takeOut(layout: FlowLayout, id: string): void {
 
 /** 値のある枠 target の中で、point の位置に入れるときの番号（skip のものを抜いた並びでの番号）。
  * 縦 1 列・横 1 行は、真ん中がポインタより手前にあるものの後ろに入れる。格子は、ポインタの高さの行
- * （行と行の間なら近い方。一番下の行より下なら一番下の行）で、真ん中がポインタより左にあるものの後ろに入れる */
+ * （行と行の間なら近い方。一番下の行より下なら一番下の行）で、真ん中がポインタより左にあるものの後ろに入れる。
+ * 列ごとに積むは stackSpotAt */
 function indexAt(
   layout: FlowLayout,
   target: ContainerId,
   point: Point,
   kind: FlowKind,
   skip: ReadonlySet<string>
-): number {
+): number | StackSpot {
+  if (kind === 'stacks') return stackSpotAt(layout, target!, point, skip)
   const ids = layout.children(target).filter((id) => !skip.has(id))
   if (kind !== 'grid') {
     return ids.filter((id) => center(layout.node(id)!, kind) < point[kind]).length
@@ -310,6 +347,52 @@ function indexAt(
     index += row.ids.length
   }
   return index
+}
+
+/** 列ごとに積む枠 target の中で、point の位置に入れる所（skip のものを抜いた後の列で数える）。
+ * ポインタの左右の位置で列を選び（列の横の範囲に入っていなければ一番近い列）、その列の、真ん中がポインタより
+ * 上にあるものの後ろに入れる。列の横の範囲は、中身のある列は中身の左端から右端まで、空の列は、中身のある一番右の列の
+ * 右から枠の内側の右までを、空の列の数で分けたもの。選んだ列の中身がすべて skip（その列から抜いたもの）なら、
+ * そこに新しい列を作って入れる（抜いた後で列が詰まっても、落とした所の列になるように） */
+function stackSpotAt(
+  layout: FlowLayout,
+  target: string,
+  point: Point,
+  skip: ReadonlySet<string>
+): StackSpot {
+  const lists = layout.stackColumns(target)
+  const frame = layout.node(target)!
+  const padding = layout.flowLayoutOf(target)?.padding ?? 0
+  const filledSlots = lists
+    .filter((ids) => ids.length > 0)
+    .map((ids) => {
+      const boxes = ids.map((id) => layout.node(id)!)
+      return {
+        left: Math.min(...boxes.map((box) => box.x)),
+        right: Math.max(...boxes.map((box) => box.x + box.width)),
+        kept: ids.filter((id) => !skip.has(id))
+      }
+    })
+  const emptyCount = lists.length - filledSlots.length
+  const emptyLeft = Math.max(frame.x + padding, ...filledSlots.map((slot) => slot.right))
+  const emptyWidth = (frame.x + frame.width - padding - emptyLeft) / Math.max(1, emptyCount)
+  const slots = [
+    ...filledSlots,
+    ...Array.from({ length: emptyCount }, (_, index) => ({
+      left: emptyLeft + emptyWidth * index,
+      right: emptyLeft + emptyWidth * (index + 1),
+      kept: [] as string[]
+    }))
+  ]
+  const distance = (slot: { left: number; right: number }): number =>
+    point.x < slot.left ? slot.left - point.x : point.x > slot.right ? point.x - slot.right : 0
+  const chosen = slots.reduce((best, slot) => (distance(slot) < distance(best) ? slot : best))
+  const chosenIndex = slots.indexOf(chosen)
+  const column = slots.slice(0, chosenIndex).filter((slot) => slot.kept.length > 0).length
+  if (chosenIndex >= filledSlots.length) return { column, index: 0 }
+  if (chosen.kept.length === 0) return { column, index: 0, fresh: true }
+  const index = chosen.kept.filter((id) => center(layout.node(id)!, 'y') < point.y).length
+  return { column, index }
 }
 
 /** id の入っている枠（外側へたどる）のどれかが ids にあるか */

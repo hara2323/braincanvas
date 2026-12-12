@@ -1,16 +1,18 @@
 // 盤面の入れ子と並び。JSON Canvas の枠は中身の一覧を持たないので、位置から組み立てる：
 // ノードの四角をすっかり含む枠のうち、一番内側の枠を親とする。
-// 枠の中の並びの向き（縦 1 列・横 1 行・自由な置き方）も、位置から見分ける
+// 枠の中の並びの向き（縦 1 列・横 1 行・自由な置き方）も、位置から見分ける。
+// ただし、並べ方の値（layout）のある枠は、値の向きとし、中身もその向きの順に並べる
 
 import { boxContains, boxesOverlap, type Geometry } from './board-edit'
-import type { Board, BoardNode, Card, Frame } from './board-model'
+import type { Board, BoardNode, Card, Frame, FrameLayout } from './board-model'
 
 /** 並びの向き。column は縦 1 列（上下に重ならずに積まれ、どれも横の範囲が重なる）、row は横 1 行
  * （左右に重ならずに並び、どれも縦の範囲が重なる）、free はどちらでもない置き方、empty は中身がない。
  * 中身が 1 つなら column とする */
 export type Flow = 'column' | 'row' | 'free' | 'empty'
 
-/** 入れ子の中の枠。children はその枠にじかに入っているもの（並びの順） */
+/** 入れ子の中の枠。children はその枠にじかに入っているもの（並びの順）。
+ * 並べ方の値のある枠の flow は値の向き（中身がなければ empty） */
 export interface TreeFrame {
   node: Frame
   flow: Flow
@@ -53,12 +55,17 @@ export function buildTree(board: Board): BoardTree {
     childrenOf.set(key, [...(childrenOf.get(key) ?? []), node])
   }
 
-  const arrange = (nodes: readonly BoardNode[]): { flow: Flow; children: TreeNode[] } => {
-    const flow = flowOf(nodes)
+  const arrange = (
+    nodes: readonly BoardNode[],
+    layout?: FrameLayout
+  ): { flow: Flow; children: TreeNode[] } => {
+    const flow = layout === undefined || nodes.length === 0 ? flowOf(nodes) : layout.flow
     return { flow, children: inFlowOrder(nodes, flow).map(toTreeNode) }
   }
   const toTreeNode = (node: BoardNode): TreeNode =>
-    node.type === 'group' ? { node, ...arrange(childrenOf.get(node.id) ?? []) } : { node }
+    node.type === 'group'
+      ? { node, ...arrange(childrenOf.get(node.id) ?? [], node.layout) }
+      : { node }
 
   const top = arrange(childrenOf.get(undefined) ?? [])
   return { items: top.children, flow: top.flow, unplaced }

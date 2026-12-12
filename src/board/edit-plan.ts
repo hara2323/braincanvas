@@ -1,12 +1,28 @@
 // `braincanvas edit` の操作を盤面に当てる。座標は flow-layout の決まりで決め、
 // ファイルへの書き換えは、アプリの編集と同じ編集の並び（board-edit）にする（アプリが扱わない項目やノードはそのまま残る）。
+// 作る枠には並べ方の値（縦 1 列・間隔 40・余白 40）を付ける。値のない縦 1 列・横 1 行の枠は、中身を変えたら
+// （入れた・抜いた・消した・中のカードの文を変えた）、今の並びに合う値を付けて並べ直す。
 // どれか 1 つの操作でも当てられなければ、どれも当てずに、わけを返す
 
-import { createId, type BoardEdit } from './board-edit'
-import type { Board, BoardNode, Card, Frame, Line, LineEnd } from './board-model'
+import { createId, sameJson, type BoardEdit } from './board-edit'
+import {
+  DEFAULT_LAYOUT_SPACING,
+  type Board,
+  type BoardNode,
+  type Card,
+  type Frame,
+  type Line,
+  type LineEnd
+} from './board-model'
 import { firstLine } from './board-outline'
 import type { EditOp, LineArrow, Position, PutItem } from './edit-ops'
-import { EMPTY_FRAME_HEIGHT, FlowLayout, type ContainerId, type FreeSpot } from './flow-layout'
+import {
+  EMPTY_FRAME_HEIGHT,
+  FlowLayout,
+  MIN_FRAME_WIDTH,
+  type ContainerId,
+  type FreeSpot
+} from './flow-layout'
 
 /** 新しいカードの幅（アプリで足すときと同じ） */
 export const NEW_CARD_WIDTH = 260
@@ -167,6 +183,7 @@ class Planner {
     if ('error' in container) return container.error
     const position = this.arrange(container.id, op.position, [])
     if (typeof position === 'string') return position
+    this.layout.adopt(container.id)
     const index =
       this.layout.flowOf(container.id) === 'free'
         ? undefined
@@ -181,10 +198,11 @@ class Planner {
       type: 'group',
       x: 0,
       y: 0,
-      width: this.layout.newFrameWidth(container.id),
+      width: MIN_FRAME_WIDTH,
       height: EMPTY_FRAME_HEIGHT,
       ...(label === undefined ? {} : { label }),
-      ...(op.color === undefined ? {} : { color: op.color })
+      ...(op.color === undefined ? {} : { color: op.color }),
+      layout: { flow: 'column', gap: DEFAULT_LAYOUT_SPACING, padding: DEFAULT_LAYOUT_SPACING }
     }
     this.layout.addNode(frame, container.id, index ?? freeSpots([id], position)[0][1])
     this.touch(id, container.id)
@@ -211,6 +229,7 @@ class Planner {
     }
     const position = this.arrange(container.id, op.position, moving)
     if (typeof position === 'string') return position
+    this.layout.adopt(container.id)
     if (this.layout.flowOf(container.id) === 'free') {
       return this.putFree(op.items, container.id, position)
     }
@@ -264,6 +283,7 @@ class Planner {
         this.movedFrames.add(found)
       }
       this.touch(this.layout.parentOf(found))
+      this.layout.adopt(this.layout.parentOf(found))
       this.layout.detach(found)
       this.counts.moved++
       return { id: found }
@@ -319,6 +339,8 @@ class Planner {
       [found, ...this.layout.descendants(found)].map((id) => [id, this.layout.node(id)!.type])
     )
     this.touch(this.layout.parentOf(found))
+    // 消す前に値を付ける（今の並びから値を決めるため。消せないと分かったら、当てた結果ごと捨てる）
+    this.layout.adopt(this.layout.parentOf(found))
     let removed: string[]
     if (node.type === 'text') {
       if (op.was === undefined) {
@@ -361,6 +383,7 @@ class Planner {
     this.layout.update(found, (each) => {
       if (each.type === 'text') each.text = op.text
     })
+    this.layout.adopt(this.layout.parentOf(found))
     this.layout.resize(found, { height })
     this.direct.add(found)
     this.touch(found)
@@ -486,6 +509,12 @@ class Planner {
       this.layout.setFlow(container, vertical ? 'column' : 'row')
       return inOrder
     }
+    // 並べ方の値は Claude か人が決めたものなので、黙って自由な置き方にしない
+    if (this.layout.layoutOf(container) !== undefined) {
+      const flowName = flow === 'column' ? '縦 1 列' : '横 1 行'
+      const inside = flow === 'column' ? 'above・below' : 'leftOf・rightOf'
+      return `${this.placeName(container)}は${flowName}の並べ方（layout）があるので、${side} では置けません。並びの中なら ${inside}・after・before を使ってください`
+    }
     this.layout.setFlow(container, 'free')
     return { side, ref }
   }
@@ -583,7 +612,13 @@ class Planner {
       const geometry = { x: node.x, y: node.y, width: node.width, height: node.height }
       edits.push(
         node.type === 'group'
-          ? { type: 'add-frame', id: node.id, label: node.label ?? '', ...geometry }
+          ? {
+              type: 'add-frame',
+              id: node.id,
+              label: node.label ?? '',
+              ...geometry,
+              ...(node.layout === undefined ? {} : { layout: node.layout })
+            }
           : { type: 'add-card', id: node.id, text: node.text, ...geometry }
       )
       if (node.color !== undefined) {
@@ -613,6 +648,14 @@ class Planner {
       }
       if (before.type === 'group' && after.type === 'group' && after.label !== before.label) {
         edits.push({ type: 'set-frame-label', id: before.id, label: after.label ?? '' })
+        contentChanged = true
+      }
+      if (
+        before.type === 'group' &&
+        after.type === 'group' &&
+        !sameJson(after.layout, before.layout)
+      ) {
+        edits.push({ type: 'set-frame-layout', id: before.id, layout: after.layout ?? null })
         contentChanged = true
       }
       if (after.color !== before.color) {

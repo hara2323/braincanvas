@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { Board, BoardNode, Card, Frame } from '../src/board/board-model'
+import type { Board, BoardNode, Card, Frame, FrameLayout } from '../src/board/board-model'
 import { FlowLayout, MIN_FRAME_WIDTH, type FreeSpot } from '../src/board/flow-layout'
 
 const card = (id: string, x: number, y: number, height = 100, width = 260): Card => ({
@@ -308,21 +308,6 @@ describe('FlowLayout：自由な置き方の所で、相手を決めて置く', 
   })
 })
 
-describe('FlowLayout：新しい枠の幅', () => {
-  it('中に枠があれば一番広い枠に、縦 1 列の枠なら中の幅いっぱいに、ほかは下限の幅にそろえる', () => {
-    const withFrames = new FlowLayout(
-      board(frame('O', 0, 0, 900, 500), frame('A', 40, 40, 420, 200, 'A'))
-    )
-    expect(withFrames.newFrameWidth('O')).toBe(420)
-    // 盤面の一番上では、ほかの枠の幅にそろえない
-    expect(withFrames.newFrameWidth(undefined)).toBe(MIN_FRAME_WIDTH)
-    const withCards = new FlowLayout(board(frame('O', 0, 0, 600, 300), card('a', 40, 40)))
-    expect(withCards.newFrameWidth('O')).toBe(520)
-    const loose = new FlowLayout(board(card('x', 0, 0)))
-    expect(loose.newFrameWidth(undefined)).toBe(MIN_FRAME_WIDTH)
-  })
-})
-
 describe('FlowLayout：新しい枠と中身のない枠の余白', () => {
   // 縦 1 列の枠 P の中に、縁との余白が 左 20・上 40・右 20・下 20 の枠 A（カード 1 枚）
   const withSibling = (...extra: BoardNode[]): Board =>
@@ -335,7 +320,7 @@ describe('FlowLayout：新しい枠と中身のない枠の余白', () => {
 
   it('新しい枠は、同じ入れ物の中身のある枠と同じ幅・余白にし、中身を入れたらその余白で大きさを合わせる', () => {
     const layout = new FlowLayout(withSibling())
-    layout.addNode(frame('B', 0, 0, layout.newFrameWidth('P'), 120, 'B'), 'P', 1)
+    layout.addNode(frame('B', 0, 0, 300, 120, 'B'), 'P', 1)
     layout.addNode(card('b', 0, 0), 'B', 0)
     expect(boxOf(layout, 'B')).toEqual([20, 240, 300, 160])
     expect(boxOf(layout, 'b')).toEqual([40, 280, 260, 100])
@@ -354,5 +339,197 @@ describe('FlowLayout：新しい枠と中身のない枠の余白', () => {
     layout.addNode(card('e', 0, 0), 'E', 0)
     expect(boxOf(layout, 'e')).toEqual([380, 80, 260, 100])
     expect(boxOf(layout, 'E')).toEqual([360, 40, 300, 160])
+  })
+})
+
+describe('FlowLayout：並べ方の値のある枠', () => {
+  const laid = (
+    id: string,
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    layout: FrameLayout,
+    label?: string
+  ): Frame => ({ ...frame(id, x, y, width, height, label), layout })
+  const column = (gap = 40, padding = 40): FrameLayout => ({ flow: 'column', gap, padding })
+  const row = (gap = 40, padding = 40): FrameLayout => ({ flow: 'row', gap, padding })
+
+  it('縦 1 列：入れると、縁との間を余白、間を間隔にそろえて並べ直し、枠を中身にぴったり合わせる（もとの崩れも直る）', () => {
+    const layout = new FlowLayout(
+      board(laid('F', 0, 0, 500, 700, column(20, 20)), card('a', 60, 100), card('b', 30, 260))
+    )
+    layout.addNode(card('n', 0, 0, 60), 'F', 1)
+    expect(layout.children('F')).toEqual(['a', 'n', 'b'])
+    expect(boxOf(layout, 'a')).toEqual([20, 20, 260, 100])
+    expect(boxOf(layout, 'n')).toEqual([20, 140, 260, 60])
+    expect(boxOf(layout, 'b')).toEqual([20, 220, 260, 100])
+    expect(boxOf(layout, 'F')).toEqual([0, 0, 300, 340])
+  })
+
+  it('抜くと詰め、中身がなくなれば新しい枠と同じ大きさ（340×120）にする', () => {
+    const layout = new FlowLayout(
+      board(laid('F', 0, 0, 340, 320, column()), card('a', 40, 40), card('b', 40, 180))
+    )
+    layout.detach('a')
+    expect(boxOf(layout, 'b')).toEqual([40, 40, 260, 100])
+    expect(boxOf(layout, 'F')).toEqual([0, 0, 340, 180])
+    layout.detach('b')
+    expect(boxOf(layout, 'F')).toEqual([0, 0, MIN_FRAME_WIDTH, 120])
+  })
+
+  it('横 1 行：左から並べて上にそろえ、幅と高さを中身に合わせる', () => {
+    const layout = new FlowLayout(
+      board(laid('F', 0, 0, 700, 300, row()), card('a', 40, 40), card('b', 340, 60, 60))
+    )
+    layout.addNode(card('c', 0, 0, 80), 'F', 2)
+    expect(boxOf(layout, 'a')).toEqual([40, 40, 260, 100])
+    expect(boxOf(layout, 'b')).toEqual([340, 40, 260, 60])
+    expect(boxOf(layout, 'c')).toEqual([640, 40, 260, 80])
+    expect(boxOf(layout, 'F')).toEqual([0, 0, 940, 180])
+  })
+
+  it('名前のある枠の上は、間隔や余白が狭くても 40 あける（名前が枠の上の外に出るため）', () => {
+    const inColumn = new FlowLayout(
+      board(
+        laid('F', 0, 0, 400, 600, column(20, 20)),
+        frame('G', 20, 20, 300, 140, 'G'),
+        card('a', 20, 180),
+        frame('H', 20, 300, 300, 140, 'H')
+      )
+    )
+    inColumn.addNode(card('n', 0, 0, 60), 'F', 3)
+    expect(boxOf(inColumn, 'G')[1]).toBe(40)
+    expect(boxOf(inColumn, 'a')[1]).toBe(40 + 140 + 20)
+    expect(boxOf(inColumn, 'H')[1]).toBe(300 + 40)
+    expect(boxOf(inColumn, 'n')[1]).toBe(340 + 140 + 20)
+
+    const inRow = new FlowLayout(
+      board(
+        laid('R', 0, 0, 800, 300, row(20, 20)),
+        card('a', 20, 20),
+        frame('G', 300, 20, 300, 140, 'G')
+      )
+    )
+    inRow.addNode(card('n', 0, 0, 60), 'R', 2)
+    expect([boxOf(inRow, 'a')[1], boxOf(inRow, 'G')[1], boxOf(inRow, 'n')[1]]).toEqual([40, 40, 40])
+    expect(boxOf(inRow, 'R')[3]).toBe(40 + 140 + 20)
+  })
+
+  it('中のカードの高さが変わると並べ直し、外の値のない縦 1 列の枠では後ろのものを伸びた分だけずらす', () => {
+    const layout = new FlowLayout(
+      board(
+        frame('O', 0, 0, 420, 400),
+        laid('F', 40, 40, 340, 180, column()),
+        card('a', 80, 80),
+        card('z', 40, 260)
+      )
+    )
+    layout.resize('a', { height: 150 })
+    expect(boxOf(layout, 'F')).toEqual([40, 40, 340, 230])
+    expect(boxOf(layout, 'z')[1]).toBe(310)
+    expect(boxOf(layout, 'O')[3]).toBe(450)
+  })
+
+  it('外側の枠に値があれば、外側も値どおりに並べ直す', () => {
+    const layout = new FlowLayout(
+      board(
+        laid('O', 0, 0, 500, 500, column()),
+        laid('F', 40, 40, 340, 180, column()),
+        card('a', 80, 80),
+        card('z', 100, 300)
+      )
+    )
+    layout.resize('a', { height: 150 })
+    expect(boxOf(layout, 'z')).toEqual([40, 310, 260, 100])
+    expect(boxOf(layout, 'O')).toEqual([0, 0, 420, 450])
+  })
+
+  it('枠だけを消すと、中身を値のある入れ物の並びに入れて並べ直す', () => {
+    const layout = new FlowLayout(
+      board(
+        laid('O', 0, 0, 420, 600, column()),
+        frame('S', 40, 40, 340, 180, 'S'),
+        card('a', 80, 80),
+        card('b', 40, 260)
+      )
+    )
+    layout.removeFrameOnly('S')
+    expect(layout.children('O')).toEqual(['a', 'b'])
+    expect(boxOf(layout, 'a')).toEqual([40, 40, 260, 100])
+    expect(boxOf(layout, 'b')).toEqual([40, 180, 260, 100])
+    expect(boxOf(layout, 'O')).toEqual([0, 0, 340, 320])
+  })
+
+  it('値のある枠の向きを変えられ、自由な置き方にはしない', () => {
+    const layout = new FlowLayout(board(laid('F', 0, 0, 340, 180, column()), card('a', 40, 40)))
+    layout.setFlow('F', 'row')
+    expect(layout.layoutOf('F')).toEqual(row())
+    expect(layout.flowOf('F')).toBe('row')
+    expect(() => layout.setFlow('F', 'free')).toThrow()
+  })
+
+  it('値の向きで中身の順を決める（崩れて自由な置き方に見えても、横 1 行の値なら左から右）', () => {
+    const layout = new FlowLayout(
+      board(laid('F', 0, 0, 900, 400, row()), card('a', 400, 40), card('b', 40, 200))
+    )
+    expect(layout.children('F')).toEqual(['b', 'a'])
+    expect(layout.flowOf('F')).toBe('row')
+  })
+})
+
+describe('FlowLayout：並べ方の値を付ける（adopt）', () => {
+  it('縦 1 列の枠に、今の間隔の真ん中の値と左の余白を 20 か 40 にそろえた値を付ける。並べ直すのは中身が変わったとき', () => {
+    // 間隔は 20・24・60（真ん中は 24 → 20）、左の余白は 40
+    const source = board(
+      frame('F', 0, 0, 340, 600),
+      card('a', 40, 40),
+      card('b', 40, 160),
+      card('c', 40, 284),
+      card('d', 50, 444)
+    )
+    const layout = new FlowLayout(source)
+    expect(layout.adopt('F')).toBe(true)
+    expect(layout.layoutOf('F')).toEqual({ flow: 'column', gap: 20, padding: 40 })
+    expect(boxOf(layout, 'd')).toEqual([50, 444, 260, 100])
+    // 読んだ盤面の値は変えない
+    expect(source.nodes[0]).not.toHaveProperty('layout')
+    layout.addNode(card('n', 0, 0, 60), 'F', 4)
+    expect(boxOf(layout, 'd')).toEqual([40, 400, 260, 100])
+    expect(boxOf(layout, 'n')).toEqual([40, 520, 260, 60])
+    expect(boxOf(layout, 'F')).toEqual([0, 0, 340, 620])
+  })
+
+  it('横 1 行の枠は横の間隔を見る。左の余白が狭ければ 20、中身がなければ縦 1 列・40・40', () => {
+    const layout = new FlowLayout(
+      board(
+        frame('R', 0, 0, 700, 200),
+        card('a', 10, 40),
+        card('b', 330, 40),
+        frame('E', 0, 400, 300, 300)
+      )
+    )
+    expect(layout.adopt('R')).toBe(true)
+    expect(layout.layoutOf('R')).toEqual({ flow: 'row', gap: 40, padding: 20 })
+    expect(layout.adopt('E')).toBe(true)
+    expect(layout.layoutOf('E')).toEqual({ flow: 'column', gap: 40, padding: 40 })
+  })
+
+  it('盤面の一番上・自由な置き方の枠・もう値のある枠には付けない', () => {
+    const fixed: FrameLayout = { flow: 'row', gap: 20, padding: 20 }
+    const layout = new FlowLayout(
+      board(
+        frame('S', 0, 0, 700, 400),
+        card('a', 40, 40),
+        card('b', 200, 120),
+        { ...frame('V', 0, 500, 340, 180), layout: fixed },
+        card('c', 40, 540)
+      )
+    )
+    expect(layout.adopt(undefined)).toBe(false)
+    expect(layout.adopt('S')).toBe(false)
+    expect(layout.layoutOf('S')).toBeUndefined()
+    expect(layout.adopt('V')).toBe(false)
+    expect(layout.layoutOf('V')).toEqual(fixed)
   })
 })

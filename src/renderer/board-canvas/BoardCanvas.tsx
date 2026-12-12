@@ -23,8 +23,12 @@ import {
   followDrop,
   followRemove,
   followResize,
+  framesFreedByMove,
+  framesFreedByResize,
+  freeLayoutEdits,
   geometryEdits,
   withFollowedGeometry,
+  withFreeLayout,
   type GeometryChanges
 } from '../../board/follow-layout'
 import BottomBar, { type BarSelection } from './BottomBar'
@@ -115,6 +119,17 @@ function withColor(node: BoardFlowNode, color: CanvasColor | undefined): BoardFl
   return node.type === 'card'
     ? { ...node, data: { ...node.data, color } }
     : { ...node, data: { ...node.data, color } }
+}
+
+/** ids の枠を、自由な置き方の値にしたもの（ほかのノードはそのまま） */
+function withFreeFrames(nodes: BoardFlowNode[], ids: readonly string[]): BoardFlowNode[] {
+  if (ids.length === 0) return nodes
+  const frames = new Set(ids)
+  return nodes.map((node) =>
+    node.type === 'frame' && frames.has(node.id)
+      ? { ...node, data: { ...node.data, layout: { flow: 'free' } } }
+      : node
+  )
 }
 
 /** キャンバスの左上に出す知らせ。info は困りごとではない知らせ（赤くしない） */
@@ -341,7 +356,8 @@ function BoardView({
   // 大きさを変え始めたときの盤面（並べ方の値に従って並べ直すのに使う）
   const resizeBefore = useRef<Board | null>(null)
   // ノードの大きさを変え終えたら、位置と大きさを保存する。値のある枠の中のものなら、
-  // 新しい大きさで値どおりに並べ直してから保存する（⌘Z 1 回で戻る）
+  // 新しい大きさで値どおりに並べ直してから保存する。値のある枠そのものの大きさを変えたら、
+  // その枠を自由な置き方の値に切り替える（中身は動かさない）。どれも ⌘Z 1 回で戻る
   const geometryEditing = useMemo(
     () => ({
       start: () => {
@@ -351,19 +367,22 @@ function BoardView({
       save: (id: string, geometry: ResizeParams) => {
         const before = resizeBefore.current
         resizeBefore.current = null
-        const changes = before === null ? null : followResize(before, id, geometry)
+        const freed = before === null ? [] : framesFreedByResize(before, id, geometry)
+        if (freed.length > 0) setNodes((current) => withFreeFrames(current, freed))
+        const changes =
+          before === null ? null : followResize(withFreeLayout(before, freed), id, geometry)
         if (before === null || changes === null) {
-          saveStep([{ type: 'set-geometry', id, ...geometry }])
+          saveStep([...freeLayoutEdits(freed), { type: 'set-geometry', id, ...geometry }])
         } else {
           // 大きさが変わらなかったときは、つまんで動いた位置も元に戻す
           const was = before.nodes.find((node) => node.id === id)
           showChanges(changes, was === undefined ? undefined : new Map([[id, was]]))
-          saveStep(geometryEdits(changes))
+          saveStep([...freeLayoutEdits(freed), ...geometryEdits(changes)])
         }
         endInteraction()
       }
     }),
-    [saveStep, startInteraction, endInteraction, layoutBoard, showChanges]
+    [saveStep, startInteraction, endInteraction, layoutBoard, showChanges, setNodes]
   )
 
   // 足したノードと線を画面に出して、足したものだけを選び、自分の操作として保存する。
@@ -632,20 +651,24 @@ function BoardView({
     ])
   }
 
-  // 選んでいるカード・枠を揃え、自分の操作として保存する。動いた枠の中のものも一緒に動かす
+  // 選んでいるカード・枠を揃え、自分の操作として保存する。動いた枠の中のものも一緒に動かす。
+  // 値のある枠の中のものが動いたら、その枠を自由な置き方の値に切り替える（揃えた位置は値どおりの並びでは表せないため。
+  // 並べ直すと揃えたのが戻ってしまう）。⌘Z 1 回で戻る
   const alignSelection = (mode: AlignMode): void => {
     const selectedIds = new Set(selectedNodes.map((node) => node.id))
     const others = nodes.filter((node) => !selectedIds.has(node.id))
     const moved = alignNodes(selectedNodes.map(toAlignNode), others.map(toAlignNode), mode)
     if (moved.size === 0) return
+    const freed = framesFreedByMove(toLayoutBoard(nodes), new Set(moved.keys()))
     const withMoved = (node: BoardFlowNode): BoardFlowNode => {
       const position = moved.get(node.id)
       return position === undefined ? node : { ...node, position }
     }
-    setNodes((current) => current.map(withMoved))
-    saveStep(
-      nodes.filter((node) => moved.has(node.id)).map((node) => toGeometryEdit(withMoved(node)))
-    )
+    setNodes((current) => withFreeFrames(current.map(withMoved), freed))
+    saveStep([
+      ...freeLayoutEdits(freed),
+      ...nodes.filter((node) => moved.has(node.id)).map((node) => toGeometryEdit(withMoved(node)))
+    ])
   }
 
   // 選んでいるもの全部を消す。消すと React Flow から onDelete に届く

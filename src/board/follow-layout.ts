@@ -7,9 +7,11 @@
 // - 値のある枠の中に足したら（ダブルクリック・下のバー・貼り付け）、その位置の順で並びに入れる
 // - 値のある枠の中のものを消したら詰める。枠を消したときは中身を残し、外の値のある枠の並びに入れる
 // 値のある枠に関わらない操作には何もしない（null を返す。アプリは今までどおりに保存する）
+// 人が値で表せない置き方をしたとき（値のある枠そのものの大きさを変えた・値のある枠の中を揃えた）は、
+// 並べ直さずに、その枠を自由な置き方の値に切り替える（人の置き方を優先する）
 
-import type { BoardEdit, Geometry, SetGeometryEdit } from './board-edit'
-import type { Board, BoardNode } from './board-model'
+import type { BoardEdit, Geometry, SetFrameLayoutEdit, SetGeometryEdit } from './board-edit'
+import { isFlowLayout, type Board, type BoardNode, type FreeFrameLayout } from './board-model'
 import { FlowLayout, type ContainerId } from './flow-layout'
 
 /** 盤面の座標の点 */
@@ -119,6 +121,50 @@ export function followRemove(before: Board, ids: readonly string[]): GeometryCha
   const changes = changesFrom(before, layout)
   for (const id of removed) changes.delete(id)
   return changes
+}
+
+/** 人が値で表せない置き方をした枠に付ける値 */
+const freeLayout = (): FreeFrameLayout => ({ flow: 'free' })
+
+/** 大きさを変え終えたとき、自由な置き方に切り替える枠。値のある枠そのものの大きさを変えたら、その枠。
+ * 値のある枠は大きさが中身で決まるので、人が決めた大きさと、その後の置き方を守るために切り替える
+ * （値を外すだけだと、Claude が中身を変えたときに今の並びに合う値が付き直り、縮んで広げた分が消えるため） */
+export function framesFreedByResize(
+  before: Board,
+  id: string,
+  size: { width: number; height: number }
+): string[] {
+  const node = before.nodes.find((each) => each.id === id)
+  if (node?.type !== 'group' || !isFlowLayout(node.layout)) return []
+  return node.width === size.width && node.height === size.height ? [] : [id]
+}
+
+/** 揃えて動かしたとき、自由な置き方に切り替える枠。動いたもの（moved。動いた枠の中身も）がじかに入っている値のある枠
+ * （その枠も動いたなら、中身は枠と一緒に動いただけなので除く）。揃えた位置は値どおりの並びでは表せないため */
+export function framesFreedByMove(before: Board, moved: ReadonlySet<string>): string[] {
+  const layout = new FlowLayout(before)
+  const frames = new Set<string>()
+  for (const id of moved) {
+    const parent = layout.parentOf(id)
+    if (parent !== undefined && !moved.has(parent) && inFlowFrame(layout, id)) frames.add(parent)
+  }
+  return [...frames]
+}
+
+/** frames の枠を自由な置き方の値にした盤面（ほかは同じ） */
+export function withFreeLayout(board: Board, frames: readonly string[]): Board {
+  const ids = new Set(frames)
+  return {
+    ...board,
+    nodes: board.nodes.map((node) =>
+      node.type === 'group' && ids.has(node.id) ? { ...node, layout: freeLayout() } : node
+    )
+  }
+}
+
+/** frames の枠を自由な置き方の値にする編集 */
+export function freeLayoutEdits(frames: readonly string[]): SetFrameLayoutEdit[] {
+  return frames.map((id) => ({ type: 'set-frame-layout', id, layout: freeLayout() }))
 }
 
 /** 並べ直した結果を、位置と大きさを保存する編集にする */

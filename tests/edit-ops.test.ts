@@ -71,7 +71,7 @@ describe('readEditOps', () => {
     )
     expect(error('[{"op": "put"')).toBe('操作の配列が JSON として読めません')
     expect(error('{"op": "move", "id": "c"}')).toBe(
-      '1 番目の操作：op は frame・put・delete・text・color・rename・line・layout のどれかにしてください'
+      '1 番目の操作：op は frame・put・delete・text・color・rename・line・layout・resize のどれかにしてください'
     )
     expect(error('{"op": "put", "into": "f", "items": ["c"]}')).toBe(
       '1 番目の操作：put には書けない項目があります：into'
@@ -118,6 +118,17 @@ describe('readEditOps', () => {
         { op: 'layout', id: 'g' },
         { op: 'layout', id: 'h', flow: 'free' }
       ]
+    })
+  })
+
+  it('resize：width か height の少なくとも一方を読む', () => {
+    expect(readEditOps('{"op": "resize", "id": "c", "width": 300.2}')).toEqual({
+      ok: true,
+      ops: [{ op: 'resize', id: 'c', width: 300 }]
+    })
+    expect(readEditOps('{"op": "resize", "id": "c"}')).toEqual({
+      ok: false,
+      error: '1 番目の操作：width か height を書いてください'
     })
   })
 

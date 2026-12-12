@@ -65,6 +65,7 @@ function summarize(plan: EditPlan): string {
     ['文を変えたカード', counts.texts],
     ['色を変えたもの', counts.colors],
     ['名前を変えた枠', counts.renames],
+    ['大きさを変えたもの', counts.resized],
     ['ずらしたか大きさを合わせたもの', counts.reflowed]
   ]
   return parts

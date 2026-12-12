@@ -14,7 +14,7 @@ import {
   type Line,
   type LineEnd
 } from './board-model'
-import { firstLine } from './board-outline'
+import { describeLayout, firstLine } from './board-outline'
 import type { EditOp, LineArrow, Position, PutItem } from './edit-ops'
 import {
   EMPTY_FRAME_HEIGHT,
@@ -30,6 +30,11 @@ export const NEW_CARD_WIDTH = 260
  * 文を変えるカードは、今の高さが上限より高ければ（人が広げた）、今の高さまで伸ばす */
 export const MIN_CARD_HEIGHT = 60
 export const MAX_CARD_HEIGHT = 400
+/** resize で変えられる大きさの下限（アプリで大きさを変えるときと同じ） */
+export const MIN_RESIZED_CARD_WIDTH = 120
+export const MIN_RESIZED_FRAME = { width: 160, height: 100 }
+/** resize で枠を縮めるとき、中身と縁の間に残す幅（今それより狭ければ、今の幅まで） */
+const RESIZE_INNER_MARGIN = 20
 
 /** 高さを測るカード：文と幅 */
 export interface MeasureRequest {
@@ -63,6 +68,7 @@ export interface EditCounts {
   texts: number
   colors: number
   renames: number
+  resized: number
   /** 操作で直に動かしたもの以外で、ずらしたか大きさを合わせたもの */
   reflowed: number
 }
@@ -85,24 +91,35 @@ export function measureKey(text: string, width: number): string {
   return `${width}\n${text}`
 }
 
-/** 操作を当てる前に高さを測っておくカード（新しいカードと、文を変えるカード）。同じものは 1 つにする */
+/** 操作を当てる前に高さを測っておくカード（新しいカード、文を変えるカード、幅を変えるカード）。同じものは 1 つにする。
+ * 操作の並びの順に、カードの文と幅の変わり方をたどる（同じ並びで作ったカードは key で指す） */
 export function measureRequests(board: Board, ops: readonly EditOp[]): MeasureRequest[] {
-  const widths = new Map(board.nodes.map((node) => [node.id, node.width]))
-  const keyed = new Set<string>()
+  const cards = new Map<string, MeasureRequest>()
+  for (const node of board.nodes) {
+    if (node.type === 'text') cards.set(node.id, { text: node.text, width: node.width })
+  }
   const requests = new Map<string, MeasureRequest>()
-  const add = (text: string, width: number): void => {
+  const add = ({ text, width }: MeasureRequest): void => {
     requests.set(measureKey(text, width), { text, width })
   }
   for (const op of ops) {
     if (op.op === 'put') {
       for (const item of op.items) {
         if (typeof item === 'string') continue
-        add(item.text, NEW_CARD_WIDTH)
-        if (item.key !== undefined) keyed.add(item.key)
+        const card = { text: item.text, width: NEW_CARD_WIDTH }
+        add(card)
+        if (item.key !== undefined) cards.set(item.key, card)
       }
     } else if (op.op === 'text') {
-      const width = keyed.has(op.id) ? NEW_CARD_WIDTH : widths.get(op.id)
-      if (width !== undefined) add(op.text, width)
+      const card = cards.get(op.id)
+      if (card === undefined) continue
+      card.text = op.text
+      add(card)
+    } else if (op.op === 'resize' && op.width !== undefined) {
+      const card = cards.get(op.id)
+      if (card === undefined) continue
+      card.width = op.width
+      add(card)
     }
   }
   return [...requests.values()]
@@ -142,6 +159,7 @@ class Planner {
     texts: 0,
     colors: 0,
     renames: 0,
+    resized: 0,
     reflowed: 0
   }
   private readonly newId: (used: ReadonlySet<string>) => string
@@ -175,6 +193,8 @@ class Planner {
         return this.rename(op)
       case 'layout':
         return this.setLayout(op)
+      case 'resize':
+        return this.resize(op)
       case 'line':
         return this.addLine(op)
     }
@@ -457,6 +477,67 @@ class Planner {
     }
     this.direct.add(found)
     this.touch(found)
+    return undefined
+  }
+
+  /** カードの幅（高さは新しい幅で中身を測り直す）か、並べる値のない枠の幅・高さを変える。
+   * 入っている枠の中身の大きさが変わるので、文を変えたときと同じく、入っている枠に値を付ける */
+  private resize(op: Extract<EditOp, { op: 'resize' }>): string | undefined {
+    const found = this.resolveNode(op.id)
+    if (typeof found === 'object') return found.error
+    const node = this.layout.node(found)!
+    let size: { width?: number; height?: number }
+    if (node.type === 'text') {
+      if (op.height !== undefined || op.width === undefined) {
+        return `${describe(node)}の高さは中身で決まるので、width だけを書いてください`
+      }
+      if (op.width < MIN_RESIZED_CARD_WIDTH) {
+        return `カードの幅は ${MIN_RESIZED_CARD_WIDTH} 以上にしてください`
+      }
+      const measured = this.options.heightOf(node.text, op.width)
+      if (measured === undefined) return `カードの高さを測れていません：${firstLine(node.text)}`
+      size = {
+        width: op.width,
+        height: clampHeight(measured, Math.max(MAX_CARD_HEIGHT, node.height))
+      }
+    } else {
+      const layout = this.layout.flowLayoutOf(found)
+      if (layout !== undefined) {
+        return `${describe(node)}は並べ方の値（${describeLayout(layout)}）があり、大きさは中身で決まるので変えられません。間隔・余白・向きは layout で変えてください`
+      }
+      const error = this.checkFrameSize(found, op)
+      if (error !== undefined) return error
+      size = { width: op.width, height: op.height }
+    }
+    this.layout.adopt(this.layout.parentOf(found))
+    this.layout.resize(found, size)
+    this.direct.add(found)
+    this.touch(found)
+    this.counts.resized++
+    return undefined
+  }
+
+  /** 枠を縮める大きさが、下限と中身を切らない大きさ（中身と縁の間に RESIZE_INNER_MARGIN）を守るか。守らなければ、わけを返す。
+   * 今の大きさより大きくするのは、いつでもよい */
+  private checkFrameSize(
+    frameId: string,
+    size: { width?: number; height?: number }
+  ): string | undefined {
+    const frame = this.layout.node(frameId)!
+    const extent = this.layout.contentExtent(frameId)
+    for (const [key, name] of [
+      ['width', 'width'],
+      ['height', 'height']
+    ] as const) {
+      const value = size[key]
+      if (value === undefined || value >= frame[key]) continue
+      const inner = extent === undefined ? 0 : extent[key] + RESIZE_INNER_MARGIN
+      const least = Math.max(MIN_RESIZED_FRAME[key], Math.min(inner, frame[key]))
+      if (value < least) {
+        const reason = least === MIN_RESIZED_FRAME[key] ? '' : '中身がはみ出すので、'
+        return `${describe(frame)}の${reason}${name} は ${least} 以上にしてください`
+      }
+    }
     return undefined
   }
 

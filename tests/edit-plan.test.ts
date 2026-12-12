@@ -720,4 +720,75 @@ describe('measureRequests', () => {
       { text: '## A2', width: 260 }
     ])
   })
+
+  it('幅を変えるカードは、それまでの操作で変えた文を、新しい幅で測る', () => {
+    const ops = readEditOps(
+      [
+        '{"op": "text", "id": "a", "was": "## a", "text": "## A"}',
+        '{"op": "resize", "id": "a", "width": 400}',
+        '{"op": "put", "items": [{"text": "## N", "key": "n"}]}',
+        '{"op": "resize", "id": "n", "width": 300}',
+        '{"op": "resize", "id": "f", "width": 600}'
+      ].join('\n')
+    )
+    if (!ops.ok) throw new Error(ops.error)
+    const nodes = [card('a', 0, 0), frame('f', 0, 200, 340, 120)]
+    expect(measureRequests({ nodes, edges: [] }, ops.ops)).toEqual([
+      { text: '## A', width: 260 },
+      { text: '## A', width: 400 },
+      { text: '## N', width: 260 },
+      { text: '## N', width: 300 }
+    ])
+  })
+})
+
+describe('planEdits：resize（大きさを変える）', () => {
+  const box = (board: Board, id: string): number[] => {
+    const node = board.nodes.find((each) => each.id === id)!
+    return [node.x, node.y, node.width, node.height]
+  }
+
+  it('カードの幅を変えると高さを測り直し、入っている枠に値を付けて並べ直す', () => {
+    const nodes = [frame('f', 0, 0, 340, 300, '枠'), card('a', 40, 40), card('b', 40, 160)]
+    const { board, plan } = run(nodes, '{"op": "resize", "id": "a", "width": 400}')
+    // 高さは中身を測り直した 60
+    expect(box(board, 'a')).toEqual([40, 40, 400, 60])
+    expect(box(board, 'b')).toEqual([40, 140, 260, 80])
+    expect(box(board, 'f')).toEqual([0, 0, 480, 260])
+    const f = board.nodes.find((node) => node.id === 'f')
+    expect(f?.type === 'group' && f.layout).toEqual({ flow: 'column', gap: 40, padding: 40 })
+    expect(plan.counts.resized).toBe(1)
+  })
+
+  it('値のない枠の大きさを変える。盤面の一番上では、右にあって縦の範囲が重なるものを広げた分だけずらす', () => {
+    const nodes = [frame('f', 0, 0, 340, 200, '枠'), card('a', 40, 40), card('right', 380, 40)]
+    const { board } = run(nodes, '{"op": "resize", "id": "枠", "width": 600, "height": 300}')
+    expect(box(board, 'f')).toEqual([0, 0, 600, 300])
+    expect(box(board, 'a')).toEqual([40, 40, 260, 80])
+    expect(box(board, 'right')).toEqual([640, 40, 260, 80])
+  })
+
+  it('カードの高さ・小さすぎる大きさ・中身がはみ出す大きさ・並べる値のある枠は止める', () => {
+    const nodes: BoardNode[] = [
+      frame('f', 0, 0, 400, 300, '枠'),
+      card('a', 40, 40),
+      { ...frame('v', 600, 0, 340, 160, '値'), layout: { flow: 'column', gap: 40, padding: 40 } },
+      card('b', 640, 40)
+    ]
+    expect(failure(nodes, '{"op": "resize", "id": "a", "height": 200}')).toBe(
+      '1 番目の操作（resize）：カード a（## a）の高さは中身で決まるので、width だけを書いてください'
+    )
+    expect(failure(nodes, '{"op": "resize", "id": "a", "width": 100}')).toBe(
+      '1 番目の操作（resize）：カードの幅は 120 以上にしてください'
+    )
+    expect(failure(nodes, '{"op": "resize", "id": "枠", "width": 200}')).toBe(
+      '1 番目の操作（resize）：枠「枠」（f）の中身がはみ出すので、width は 320 以上にしてください'
+    )
+    expect(failure(nodes, '{"op": "resize", "id": "枠", "height": 50}')).toBe(
+      '1 番目の操作（resize）：枠「枠」（f）の中身がはみ出すので、height は 140 以上にしてください'
+    )
+    expect(failure(nodes, '{"op": "resize", "id": "値", "width": 600}')).toBe(
+      '1 番目の操作（resize）：枠「値」（v）は並べ方の値（縦 1 列・間隔 40・余白 40）があり、大きさは中身で決まるので変えられません。間隔・余白・向きは layout で変えてください'
+    )
+  })
 })

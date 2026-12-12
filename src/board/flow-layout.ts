@@ -247,7 +247,8 @@ export class FlowLayout {
     if (this.flowLayoutOf(container) !== undefined) this.reflow(container!)
   }
 
-  /** ノードの大きさを変える（左上はそのまま）。後ろのものをずらし、入れ物の大きさを合わせる */
+  /** ノードの大きさを変える（左上はそのまま）。後ろのものをずらし、入れ物の大きさを合わせる。
+   * 枠なら、覚えていた中身の外の余白を捨てる（後で中身を入れたとき、変えた大きさを前の余白で戻さないように） */
   resize(id: string, size: { width?: number; height?: number }): void {
     const node = this.nodes.get(id)
     if (node === undefined) return
@@ -255,7 +256,19 @@ export class FlowLayout {
     const before = boxOf(node)
     node.width = size.width ?? node.width
     node.height = size.height ?? node.height
+    if (node.type === 'group') this.pads.delete(id)
     this.childResized(id, before)
+  }
+
+  /** 枠の左上から、中身の一番右と一番下までの幅と高さ。中身がなければ undefined */
+  contentExtent(frameId: string): { width: number; height: number } | undefined {
+    const frame = this.nodes.get(frameId)!
+    const boxes = this.children(frameId).map((id) => this.box(id))
+    if (boxes.length === 0) return undefined
+    return {
+      width: Math.max(...boxes.map(right)) - frame.x,
+      height: Math.max(...boxes.map(bottom)) - frame.y
+    }
   }
 
   /** ノードの中身以外の項目（文・名前・色）を変える。位置と大きさは resize で変える */

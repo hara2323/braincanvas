@@ -50,6 +50,7 @@ export type EditOp =
       padding?: number
       stretch?: boolean
     }
+  | { op: 'resize'; id: string; width?: number; height?: number }
   | {
       op: 'line'
       from: string
@@ -73,7 +74,8 @@ export const OP_FIELDS: Record<EditOp['op'], readonly string[]> = {
   color: ['id', 'color'],
   rename: ['id', 'label'],
   line: ['from', 'to', 'label', 'color', 'arrow', 'key'],
-  layout: ['id', 'flow', 'gap', 'padding', 'stretch']
+  layout: ['id', 'flow', 'gap', 'padding', 'stretch'],
+  resize: ['id', 'width', 'height']
 }
 
 export const ARROWS: readonly string[] = ['to', 'from', 'both', 'none'] satisfies LineArrow[]
@@ -199,6 +201,13 @@ function buildOp(name: EditOp['op'], read: FieldReader): EditOp {
         ...optional('padding', padding),
         ...optional('stretch', stretch)
       }
+    }
+    case 'resize': {
+      const id = read.name('id', true) ?? ''
+      const width = read.spacing('width')
+      const height = read.spacing('height')
+      if (width === undefined && height === undefined) read.fail('width か height を書いてください')
+      return { op: 'resize', id, ...optional('width', width), ...optional('height', height) }
     }
     case 'line':
       return {

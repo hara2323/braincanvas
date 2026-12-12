@@ -1,5 +1,5 @@
 import { useContext, useEffect, useRef } from 'react'
-import type { FrameLayout, MissingGeometry } from '../../board/board-model'
+import { isFlowLayout, type FrameLayout, type MissingGeometry } from '../../board/board-model'
 import { NodeResizer, type Node, type NodeProps } from '@xyflow/react'
 import SideHandles from './SideHandles'
 import { toCssColor, toTint } from './canvas-color'
@@ -63,6 +63,7 @@ function NameEditor({ label, onFinish }: NameEditorProps): React.JSX.Element {
 
 // キャンバスの上の枠。名前は枠の左上の外に出す。名前のない枠は、選んでいる間だけ「名前なし」を薄く出す。
 // 名前の上をダブルクリックすると名前を書く。選んでいる間は、縁をつまんで大きさを変えられる
+// （並べる値のある枠は、大きさが中身で決まるので、つまむ所を出さない）
 function FrameNode({ id, data, selected }: NodeProps<FrameFlowNode>): React.JSX.Element {
   const geometry = useContext(SaveGeometryContext)
   const editing = useContext(FrameEditingContext)
@@ -72,7 +73,7 @@ function FrameNode({ id, data, selected }: NodeProps<FrameFlowNode>): React.JSX.
   return (
     <>
       <NodeResizer
-        isVisible={selected}
+        isVisible={selected && !isFlowLayout(data.layout)}
         minWidth={160}
         minHeight={100}
         onResizeStart={geometry.start}

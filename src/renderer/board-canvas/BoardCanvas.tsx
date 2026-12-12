@@ -18,7 +18,12 @@ import { changedIds } from '../../board/board-diff'
 import { createId, insertInStack, type BoardEdit, type Geometry } from '../../board/board-edit'
 import { parseBoard } from '../../board/board-file'
 import type { Board, CanvasColor, Line, LineEnd } from '../../board/board-model'
-import { followDrop, geometryEdits, type GeometryChanges } from '../../board/follow-layout'
+import {
+  followDrop,
+  followResize,
+  geometryEdits,
+  type GeometryChanges
+} from '../../board/follow-layout'
 import BottomBar, { type BarSelection } from './BottomBar'
 import CardNode, { type CardFlowNode } from '../board-elements/CardNode'
 import FrameNode, {
@@ -327,16 +332,32 @@ function BoardView({
     [setNodes]
   )
 
-  // ノードの大きさを変え終えたら、位置と大きさを保存する
+  // 大きさを変え始めたときの盤面（並べ方の値に従って並べ直すのに使う）
+  const resizeBefore = useRef<Board | null>(null)
+  // ノードの大きさを変え終えたら、位置と大きさを保存する。値のある枠の中のものなら、
+  // 新しい大きさで値どおりに並べ直してから保存する（⌘Z 1 回で戻る）
   const geometryEditing = useMemo(
     () => ({
-      start: startInteraction,
+      start: () => {
+        startInteraction()
+        resizeBefore.current = layoutBoard()
+      },
       save: (id: string, geometry: ResizeParams) => {
-        saveStep([{ type: 'set-geometry', id, ...geometry }])
+        const before = resizeBefore.current
+        resizeBefore.current = null
+        const changes = before === null ? null : followResize(before, id, geometry)
+        if (before === null || changes === null) {
+          saveStep([{ type: 'set-geometry', id, ...geometry }])
+        } else {
+          // 大きさが変わらなかったときは、つまんで動いた位置も元に戻す
+          const was = before.nodes.find((node) => node.id === id)
+          showChanges(changes, was === undefined ? undefined : new Map([[id, was]]))
+          saveStep(geometryEdits(changes))
+        }
         endInteraction()
       }
     }),
-    [saveStep, startInteraction, endInteraction]
+    [saveStep, startInteraction, endInteraction, layoutBoard, showChanges]
   )
 
   // 足したノードと線を画面に出して、足したものだけを選び、自分の操作として保存する。

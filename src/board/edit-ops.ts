@@ -26,8 +26,9 @@ export type PutItem = string | NewCardSpec
 /** 線の矢印の付き方。to は終わりの端だけ（既定）、from は始まりの端だけ、both は両端、none はなし */
 export type LineArrow = 'to' | 'from' | 'both' | 'none'
 
-/** 枠の並べ方の向き。column は縦 1 列、row は横 1 行、free は自由な置き方（人の置き方を守る） */
-export type LayoutOpFlow = 'column' | 'row' | 'free'
+/** 枠の並べ方の向き。column は縦 1 列、row は横 1 行、grid は格子（columns 個ずつ左から右へ並べて折り返す）、
+ * free は自由な置き方（人の置き方を守る） */
+export type LayoutOpFlow = 'column' | 'row' | 'grid' | 'free'
 
 export type EditOp =
   | {
@@ -47,6 +48,7 @@ export type EditOp =
       op: 'layout'
       id: string
       flow?: LayoutOpFlow
+      columns?: number
       gap?: number
       padding?: number
       stretch?: boolean
@@ -76,14 +78,19 @@ export const OP_FIELDS: Record<EditOp['op'], readonly string[]> = {
   color: ['id', 'color'],
   rename: ['id', 'label'],
   line: ['from', 'to', 'label', 'color', 'arrow', 'key'],
-  layout: ['id', 'flow', 'gap', 'padding', 'stretch'],
+  layout: ['id', 'flow', 'columns', 'gap', 'padding', 'stretch'],
   resize: ['id', 'width', 'height'],
   align: ['items', 'to']
 }
 
 export const ARROWS: readonly string[] = ['to', 'from', 'both', 'none'] satisfies LineArrow[]
 
-export const LAYOUT_FLOWS: readonly string[] = ['column', 'row', 'free'] satisfies LayoutOpFlow[]
+export const LAYOUT_FLOWS: readonly string[] = [
+  'column',
+  'row',
+  'grid',
+  'free'
+] satisfies LayoutOpFlow[]
 
 /** 操作の並びを読む */
 export function readEditOps(source: string): ReadOpsResult {
@@ -188,18 +195,26 @@ function buildOp(name: EditOp['op'], read: FieldReader): EditOp {
       }
     case 'layout': {
       const flow = read.oneOf<LayoutOpFlow>('flow', LAYOUT_FLOWS)
+      const columns = read.count('columns')
       const gap = read.spacing('gap')
       const padding = read.spacing('padding')
       const stretch = read.optionalFlag('stretch')
-      if (flow === 'free' && [gap, padding, stretch].some((value) => value !== undefined)) {
+      if (
+        flow === 'free' &&
+        [columns, gap, padding, stretch].some((value) => value !== undefined)
+      ) {
         read.fail(
-          'flow が "free" のときは gap・padding・stretch を書けません（自由な置き方は並べ直さないため）'
+          'flow が "free" のときは columns・gap・padding・stretch を書けません（自由な置き方は並べ直さないため）'
         )
+      }
+      if (columns !== undefined && flow !== undefined && flow !== 'grid') {
+        read.fail('columns は flow が "grid"（格子）のときだけ書けます')
       }
       return {
         op: 'layout',
         id: read.name('id', true) ?? '',
         ...optional('flow', flow),
+        ...optional('columns', columns),
         ...optional('gap', gap),
         ...optional('padding', padding),
         ...optional('stretch', stretch)
@@ -325,6 +340,16 @@ class FieldReader {
       return this.fail(`${key} は 0 以上の数にしてください`)
     }
     return Math.round(value)
+  }
+
+  /** 1 以上の整数（省けば undefined） */
+  count(key: string): number | undefined {
+    const value = this.value[key]
+    if (value === undefined) return undefined
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < 1) {
+      return this.fail(`${key} は 1 以上の整数にしてください`)
+    }
+    return value
   }
 
   /** true か false（省けば undefined） */

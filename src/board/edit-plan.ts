@@ -8,6 +8,7 @@ import { alignNodes } from './align-nodes'
 import { boxesOverlap, createId, sameJson, type BoardEdit, type Geometry } from './board-edit'
 import {
   DEFAULT_LAYOUT_SPACING,
+  gridColumns,
   type Board,
   type BoardNode,
   type Card,
@@ -467,7 +468,17 @@ class Planner {
       const current = this.layout.flowLayoutOf(found)
       const flow = op.flow ?? current?.flow ?? this.layout.flowOf(found)
       if (flow === 'free' || flow === 'empty') {
-        return `${describe(node)}は自由な置き方なので、flow（"column" か "row"）を書いてください`
+        return `${describe(node)}は自由な置き方なので、flow（"column"・"row"・"grid"）を書いてください`
+      }
+      if (op.columns !== undefined && flow !== 'grid') {
+        return `${describe(node)}は格子ではないので、columns は書けません（格子にするときは "flow": "grid" も書いてください）`
+      }
+      const columns =
+        flow !== 'grid'
+          ? undefined
+          : (op.columns ?? (current?.flow === 'grid' ? gridColumns(current) : undefined))
+      if (flow === 'grid' && columns === undefined) {
+        return `${describe(node)}を格子にするときは、列の数（columns）を書いてください`
       }
       // 枠の大きさが変わると、入っている枠の中身が変わる。文を変えたときと同じく、今の並びから値を付けておく
       this.layout.adopt(this.layout.parentOf(found))
@@ -475,6 +486,7 @@ class Planner {
       const stretch = op.stretch ?? current?.stretch === true
       this.layout.applyLayout(found, {
         flow,
+        ...(columns === undefined ? {} : { columns }),
         gap: op.gap ?? spacing.gap,
         padding: op.padding ?? spacing.padding,
         ...(stretch ? { stretch: true } : {})
@@ -564,7 +576,8 @@ class Planner {
     }
     const flow = this.layout.flowOf(container)
     if (flow !== 'free') {
-      return `${this.placeName(container)}は${flow === 'row' ? '横 1 行' : '縦 1 列'}なので、align は使えません。align は自由な置き方の所で使います（並びをそろえるときは layout）`
+      const flowName = flow === 'row' ? '横 1 行' : flow === 'grid' ? '格子' : '縦 1 列'
+      return `${this.placeName(container)}は${flowName}なので、align は使えません。align は自由な置き方の所で使います（並びをそろえるときは layout）`
     }
     const moved = alignNodes(
       ids.map((id) => {
@@ -672,6 +685,11 @@ class Planner {
     const inOrder: Position = {
       side: side === 'above' || side === 'leftOf' ? 'before' : 'after',
       ref
+    }
+    // 格子では左・右は並びの前・後。上・下に入れても、後ろが 1 つずつ送られて相手の上や下には来ないので止める
+    if (flow === 'grid') {
+      if (!vertical) return inOrder
+      return `${this.placeName(container)}は格子なので、${side} では置けません。after・before・leftOf・rightOf か at を使ってください（格子では入れた所から後ろが 1 つずつ送られ、相手の上や下には来ないため）`
     }
     if (vertical === (flow === 'column')) return inOrder
     const others = this.layout.children(container).filter((each) => !moving.includes(each))

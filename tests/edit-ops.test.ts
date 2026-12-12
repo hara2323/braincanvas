@@ -109,14 +109,16 @@ describe('readEditOps', () => {
       readEditOps(
         '{"op": "layout", "id": "f", "flow": "row", "gap": 20.4, "padding": 0, "stretch": true}\n' +
           '{"op": "layout", "id": "g"}\n' +
-          '{"op": "layout", "id": "h", "flow": "free"}'
+          '{"op": "layout", "id": "h", "flow": "free"}\n' +
+          '{"op": "layout", "id": "i", "flow": "grid", "columns": 3}'
       )
     ).toEqual({
       ok: true,
       ops: [
         { op: 'layout', id: 'f', flow: 'row', gap: 20, padding: 0, stretch: true },
         { op: 'layout', id: 'g' },
-        { op: 'layout', id: 'h', flow: 'free' }
+        { op: 'layout', id: 'h', flow: 'free' },
+        { op: 'layout', id: 'i', flow: 'grid', columns: 3 }
       ]
     })
   })
@@ -161,8 +163,14 @@ describe('readEditOps', () => {
       const result = readEditOps(source)
       return result.ok ? undefined : result.error
     }
-    expect(error('{"op": "layout", "id": "f", "flow": "grid"}')).toBe(
-      '1 番目の操作：flow は "column"・"row"・"free" のどれかにしてください'
+    expect(error('{"op": "layout", "id": "f", "flow": "table"}')).toBe(
+      '1 番目の操作：flow は "column"・"row"・"grid"・"free" のどれかにしてください'
+    )
+    expect(error('{"op": "layout", "id": "f", "flow": "grid", "columns": 0}')).toBe(
+      '1 番目の操作：columns は 1 以上の整数にしてください'
+    )
+    expect(error('{"op": "layout", "id": "f", "flow": "row", "columns": 2}')).toBe(
+      '1 番目の操作：columns は flow が "grid"（格子）のときだけ書けます'
     )
     expect(error('{"op": "layout", "id": "f", "gap": -1}')).toBe(
       '1 番目の操作：gap は 0 以上の数にしてください'
@@ -171,7 +179,7 @@ describe('readEditOps', () => {
       '1 番目の操作：stretch は true か false にしてください'
     )
     expect(error('{"op": "layout", "id": "f", "flow": "free", "stretch": false}')).toBe(
-      '1 番目の操作：flow が "free" のときは gap・padding・stretch を書けません（自由な置き方は並べ直さないため）'
+      '1 番目の操作：flow が "free" のときは columns・gap・padding・stretch を書けません（自由な置き方は並べ直さないため）'
     )
   })
 })

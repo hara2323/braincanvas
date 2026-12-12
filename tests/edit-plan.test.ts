@@ -636,7 +636,7 @@ describe('planEdits：layout（並べ方の値を変える）', () => {
     // 縦にも横にも範囲が重なるので、自由な置き方
     const nodes = [frame('s', 0, 0, 700, 400, '自由'), card('a', 300, 40), card('b', 60, 100)]
     expect(failure(nodes, '{"op": "layout", "id": "自由"}')).toBe(
-      '1 番目の操作（layout）：枠「自由」（s）は自由な置き方なので、flow（"column" か "row"）を書いてください'
+      '1 番目の操作（layout）：枠「自由」（s）は自由な置き方なので、flow（"column"・"row"・"grid"）を書いてください'
     )
     expect(failure(nodes, '{"op": "layout", "id": "a", "flow": "row"}')).toBe(
       '1 番目の操作（layout）：カード a（## a）は枠ではありません'
@@ -837,6 +837,77 @@ describe('planEdits：resize（大きさを変える）', () => {
     )
     expect(failure(nodes, '{"op": "resize", "id": "値", "width": 600}')).toBe(
       '1 番目の操作（resize）：枠「値」（v）は並べ方の値（縦 1 列・間隔 40・余白 40）があり、大きさは中身で決まるので変えられません。間隔・余白・向きは layout で変えてください'
+    )
+  })
+})
+
+describe('planEdits：格子', () => {
+  const laid = (node: Frame, layout: FrameLayout): Frame => ({ ...node, layout })
+  const box = (board: Board, id: string): number[] => {
+    const node = board.nodes.find((each) => each.id === id)!
+    return [node.x, node.y, node.width, node.height]
+  }
+  const layoutOf = (board: Board, id: string): FrameLayout | undefined => {
+    const node = board.nodes.find((each) => each.id === id)
+    return node?.type === 'group' ? node.layout : undefined
+  }
+  const column: FrameLayout = { flow: 'column', gap: 40, padding: 40 }
+  const grid: FrameLayout = { flow: 'grid', columns: 2, gap: 40, padding: 40 }
+  // 値のある枠 F にカード a・b・c（高さ 80）
+  const nodes = (layout: FrameLayout): BoardNode[] => [
+    laid(frame('f', 0, 0, 640, 400, 'F'), layout),
+    card('a', 40, 40),
+    card('b', 340, 40),
+    card('c', 40, 160)
+  ]
+
+  it('layout で格子にすると、列の数ずつ左から右へ並べて折り返す', () => {
+    const { board } = run(
+      nodes(column),
+      '{"op": "layout", "id": "F", "flow": "grid", "columns": 2}'
+    )
+    expect(layoutOf(board, 'f')).toEqual(grid)
+    expect([box(board, 'a'), box(board, 'b'), box(board, 'c')]).toEqual([
+      [40, 40, 260, 80],
+      [340, 40, 260, 80],
+      [40, 160, 260, 80]
+    ])
+    expect(box(board, 'f')).toEqual([0, 0, 640, 280])
+  })
+
+  it('格子の列の数は columns だけでも変えられる。格子でない枠に columns だけ・列の数なしの格子は止める', () => {
+    const { board } = run(nodes(grid), '{"op": "layout", "id": "F", "columns": 3}')
+    expect(layoutOf(board, 'f')).toEqual({ ...grid, columns: 3 })
+    expect(box(board, 'c')).toEqual([640, 40, 260, 80])
+    expect(failure(nodes(column), '{"op": "layout", "id": "F", "columns": 2}')).toBe(
+      '1 番目の操作（layout）：枠「F」（f）は格子ではないので、columns は書けません（格子にするときは "flow": "grid" も書いてください）'
+    )
+    expect(failure(nodes(column), '{"op": "layout", "id": "F", "flow": "grid"}')).toBe(
+      '1 番目の操作（layout）：枠「F」（f）を格子にするときは、列の数（columns）を書いてください'
+    )
+  })
+
+  it('格子の中では after・before・leftOf・rightOf で並びの前後に入れ、後ろを送って折り返す', () => {
+    const after = run(
+      nodes(grid),
+      '{"op": "put", "in": "F", "items": [{"text": "## n"}], "after": "a"}'
+    )
+    expect(box(after.board, 'new1')).toEqual([340, 40, 260, 60])
+    expect([box(after.board, 'b'), box(after.board, 'c')]).toEqual([
+      [40, 160, 260, 80],
+      [340, 160, 260, 80]
+    ])
+    const left = run(nodes(grid), '{"op": "put", "items": [{"text": "## n"}], "leftOf": "c"}')
+    expect(box(left.board, 'new1')).toEqual([40, 160, 260, 60])
+    expect(box(left.board, 'c')).toEqual([340, 160, 260, 80])
+  })
+
+  it('格子の中で上・下に置くのと、揃えるのは止める', () => {
+    expect(failure(nodes(grid), '{"op": "put", "items": [{"text": "## n"}], "below": "a"}')).toBe(
+      '1 番目の操作（put）：枠「F」（f）は格子なので、below では置けません。after・before・leftOf・rightOf か at を使ってください（格子では入れた所から後ろが 1 つずつ送られ、相手の上や下には来ないため）'
+    )
+    expect(failure(nodes(grid), '{"op": "align", "items": ["a", "c"], "to": "right"}')).toBe(
+      '1 番目の操作（align）：枠「F」（f）は格子なので、align は使えません。align は自由な置き方の所で使います（並びをそろえるときは layout）'
     )
   })
 })

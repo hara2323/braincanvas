@@ -8,7 +8,8 @@ import {
   useNodesState,
   useReactFlow,
   type ResizeParams,
-  type Viewport
+  type Viewport,
+  type XYPosition
 } from '@xyflow/react'
 import '@xyflow/react/style.css'
 import { BringToFront, LayerArrowDown, LayerArrowUp, SendToBack } from 'lucide-react'
@@ -17,6 +18,7 @@ import { changedIds } from '../../board/board-diff'
 import { createId, insertInStack, type BoardEdit, type Geometry } from '../../board/board-edit'
 import { parseBoard } from '../../board/board-file'
 import type { Board, CanvasColor, Line, LineEnd } from '../../board/board-model'
+import { followDrop, geometryEdits, type GeometryChanges } from '../../board/follow-layout'
 import BottomBar, { type BarSelection } from './BottomBar'
 import CardNode, { type CardFlowNode } from '../board-elements/CardNode'
 import FrameNode, {
@@ -36,8 +38,11 @@ import {
   toFlowEdges,
   toFlowNodes,
   toGeometryEdit,
+  toLayoutBoard,
+  withBox,
   withGlow,
-  type BoardFlowNode
+  type BoardFlowNode,
+  type Box
 } from './board-flow'
 import { CardEditingContext } from '../board-elements/card-editing'
 import { FrameEditingContext } from '../board-elements/frame-editing'
@@ -307,6 +312,21 @@ function BoardView({
     showExternalBoard
   )
 
+  // 並べ方の値に従って並べ直すときに渡す、今の盤面（React Flow が持つ今の位置と大きさ）
+  const layoutBoard = useCallback((): Board => toLayoutBoard(getNodes()), [getNodes])
+  // 並べ直した結果を画面に出す。reset は、並べ直しの結果にはないが、元の位置と大きさに戻すノード
+  const showChanges = useCallback(
+    (changes: GeometryChanges, reset?: ReadonlyMap<string, Box>) => {
+      setNodes((current) =>
+        current.map((node) => {
+          const box = changes.get(node.id) ?? reset?.get(node.id)
+          return box === undefined ? node : withBox(node, box)
+        })
+      )
+    },
+    [setNodes]
+  )
+
   // ノードの大きさを変え終えたら、位置と大きさを保存する
   const geometryEditing = useMemo(
     () => ({
@@ -446,17 +466,47 @@ function BoardView({
     [editingFrameId, finishFrameLabel]
   )
 
-  // 枠を動かすときは、中にすっかり入っているノードも一緒に動かす。
-  // ドラッグを離したら、動かしたノード（複数のときは全部。枠の中のノードも）の位置を保存する
-  const frameDrag = useFrameDrag(nodes, setNodes, (moved) => saveStep(moved.map(toGeometryEdit)))
+  // ドラッグを始めたときの盤面と、離したときのポインタの位置（盤面の座標）。並べ方の値に従って並べ直すのに使う
+  const dragBefore = useRef<Board | null>(null)
+  const dropPoint = useRef<XYPosition | null>(null)
+  // ドラッグを離したら、動かしたノード（複数のときは全部。枠の中のノードも）の位置を保存する。
+  // 値のある枠に入れたか、値のある枠から抜いたときは、値どおりに並べ直してから保存する（⌘Z 1 回で戻る）
+  const onDragged = (moved: BoardFlowNode[]): void => {
+    const before = dragBefore.current
+    const point = dropPoint.current
+    dragBefore.current = null
+    dropPoint.current = null
+    const changes =
+      before === null || point === null
+        ? null
+        : followDrop(before, new Map(moved.map((node) => [node.id, node.position])), point)
+    if (before === null || changes === null) {
+      saveStep(moved.map(toGeometryEdit))
+      return
+    }
+    // 動かしたもので並べ直しの結果にないもの（同じ順の所に落としたもの）は、動かす前の位置に戻す
+    const beforeBoxes = new Map(before.nodes.map((node) => [node.id, node]))
+    const reset = new Map(
+      moved.flatMap((node) => {
+        const box = beforeBoxes.get(node.id)
+        return box === undefined ? [] : [[node.id, box] as const]
+      })
+    )
+    showChanges(changes, reset)
+    saveStep(geometryEdits(changes))
+  }
+  // 枠を動かすときは、中にすっかり入っているノードも一緒に動かす
+  const frameDrag = useFrameDrag(nodes, setNodes, onDragged)
   // ドラッグ（ノードでも、選んだもの全体の四角でも）。外からの変更は、離して保存を頼んだ後に出す
   const drag = {
     start: (dragged: BoardFlowNode[]) => {
       startInteraction()
+      dragBefore.current = layoutBoard()
       frameDrag.start(dragged)
     },
     move: frameDrag.move,
-    finish: (dragged: BoardFlowNode[]) => {
+    finish: (dragged: BoardFlowNode[], pointer: { clientX: number; clientY: number }) => {
+      dropPoint.current = screenToFlowPosition({ x: pointer.clientX, y: pointer.clientY })
       frameDrag.finish(dragged)
       endInteraction()
     }
@@ -605,11 +655,16 @@ function BoardView({
                   // 枠を動かすときは、中にすっかり入っているノードも一緒に動かす
                   onNodeDragStart={(_event, _node, dragged) => drag.start(dragged)}
                   onNodeDrag={(_event, _node, dragged) => drag.move(dragged)}
-                  onNodeDragStop={(_event, _node, dragged) => drag.finish(dragged)}
+                  onNodeDragStop={(event, _node, dragged) =>
+                    drag.finish(
+                      dragged,
+                      event instanceof MouseEvent ? event : event.changedTouches[0]
+                    )
+                  }
                   // 四角で選んだあとは、選んだもの全体を囲む四角をつまんで動かす。ノードを動かすときと同じに扱う
                   onSelectionDragStart={(_event, dragged) => drag.start(dragged)}
                   onSelectionDrag={(_event, dragged) => drag.move(dragged)}
-                  onSelectionDragStop={(_event, dragged) => drag.finish(dragged)}
+                  onSelectionDragStop={(event, dragged) => drag.finish(dragged, event)}
                   // 四角で選び終えたら、両端とも選んだノードにある線を選ぶ
                   onSelectionStart={onSelectionStart}
                   onSelectionEnd={onSelectionEnd}

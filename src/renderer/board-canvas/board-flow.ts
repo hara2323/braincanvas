@@ -121,6 +121,25 @@ export function toBoardNode(node: BoardFlowNode): BoardNode {
   return { id: node.id, type: 'text', text: node.data.text, ...toBox(node), ...color }
 }
 
+/** 並べ方の値に従って並べ直す（follow-layout）ときに渡す盤面。位置の決まっていないノード（アプリが置く前のもの）は除く。
+ * 線は並べ直しに使わないので入れない */
+export function toLayoutBoard(nodes: BoardFlowNode[]): Board {
+  return {
+    nodes: nodes.filter((node) => node.data.missing?.position !== true).map(toBoardNode),
+    edges: []
+  }
+}
+
+/** ノードの位置と大きさを box にしたもの */
+export function withBox(node: BoardFlowNode, box: Box): BoardFlowNode {
+  return {
+    ...node,
+    position: { x: box.x, y: box.y },
+    width: box.width,
+    height: box.height
+  }
+}
+
 /** 動かすノード（moving）のうちの枠の中に、すっかり入っているノード。moving に入っているものは含めない。
  * JSON Canvas の枠は中身を位置で決めるので、枠を動かすときはこれを一緒に動かす */
 export function nodesInside(moving: BoardFlowNode[], nodes: BoardFlowNode[]): BoardFlowNode[] {
@@ -176,7 +195,8 @@ export function toAlignNode(node: BoardFlowNode): AlignNode {
   return { id: node.id, frame: node.type === 'frame', ...toBox(node) }
 }
 
-function toBox(node: BoardFlowNode): Box {
+/** ノードの今の位置と大きさ */
+export function toBox(node: BoardFlowNode): Box {
   return {
     x: node.position.x,
     y: node.position.y,

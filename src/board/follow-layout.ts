@@ -8,7 +8,7 @@
 // - 値のある枠の中のものを消したら詰める。枠を消したときは中身を残し、外の値のある枠の並びに入れる
 // 値のある枠に関わらない操作には何もしない（null を返す。アプリは今までどおりに保存する）
 
-import type { Geometry } from './board-edit'
+import type { Geometry, SetGeometryEdit } from './board-edit'
 import type { Board, BoardNode } from './board-model'
 import { FlowLayout, type ContainerId } from './flow-layout'
 
@@ -39,6 +39,8 @@ export function followDrop(
   const target = frameAt(layout, point, skip)
   const targetAxis = flowAxis(layout, target)
   if (targetAxis === undefined && !units.some((id) => inFlowFrame(layout, id))) return null
+  // 入れる順番は、抜く前の位置で決める（抜いて詰まった後の位置と比べると、少し動かしただけで並べ替わるため）
+  const start = targetAxis === undefined ? 0 : indexAt(layout, target, point, targetAxis, skip)
 
   for (const id of units) takeOut(layout, id)
   if (targetAxis === undefined) {
@@ -54,7 +56,7 @@ export function followDrop(
       return moved.get(id)![targetAxis] + (targetAxis === 'x' ? node.width : node.height) / 2
     }
     const ordered = [...units].sort((a, b) => droppedCenter(a) - droppedCenter(b))
-    insertAt(layout, target, ordered, point, targetAxis)
+    ordered.forEach((id, index) => layout.insert(id, target, start + index))
   }
   return changesFrom(before, layout)
 }
@@ -95,8 +97,9 @@ export function followAdd(
     .filter((node) => layout.node(node.id) !== undefined && layout.parentOf(node.id) === undefined)
     .sort((a, b) => center(a, axis) - center(b, axis))
     .map((node) => node.id)
+  const start = indexAt(layout, target, point, axis, addedIds)
   for (const id of units) layout.release(id)
-  insertAt(layout, target, units, point, axis)
+  units.forEach((id, index) => layout.insert(id, target, start + index))
   return changesFrom(before, layout)
 }
 
@@ -116,6 +119,11 @@ export function followRemove(before: Board, ids: readonly string[]): GeometryCha
   const changes = changesFrom(before, layout)
   for (const id of removed) changes.delete(id)
   return changes
+}
+
+/** 並べ直した結果を、位置と大きさを保存する編集にする */
+export function geometryEdits(changes: GeometryChanges): SetGeometryEdit[] {
+  return [...changes].map(([id, box]) => ({ type: 'set-geometry', id, ...box }))
 }
 
 /** point を含む枠のうち一番内側の枠（skip の枠とその中は除く）。なければ盤面の一番上（undefined）。
@@ -150,19 +158,18 @@ function takeOut(layout: FlowLayout, id: string): void {
   else layout.release(id)
 }
 
-/** ids（入れ物の外にあるもの）を、値のある枠 target の、point の位置の順の所に、この順で入れる */
-function insertAt(
+/** 値のある枠 target の中で、point の位置に入れるときの番号（skip のものを抜いた並びでの番号）。
+ * 真ん中がポインタより手前にあるものの後ろに入れる */
+function indexAt(
   layout: FlowLayout,
   target: ContainerId,
-  ids: readonly string[],
   point: Point,
-  axis: Axis
-): void {
-  // ポインタより前（真ん中がポインタより手前）にあるものの後ろに入れる
-  const start = layout
+  axis: Axis,
+  skip: ReadonlySet<string>
+): number {
+  return layout
     .children(target)
-    .filter((id) => center(layout.node(id)!, axis) < point[axis]).length
-  ids.forEach((id, index) => layout.insert(id, target, start + index))
+    .filter((id) => !skip.has(id) && center(layout.node(id)!, axis) < point[axis]).length
 }
 
 /** id の入っている枠（外側へたどる）のどれかが ids にあるか */

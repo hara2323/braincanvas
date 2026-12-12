@@ -92,6 +92,12 @@ describe('followDrop：ドラッグを離したとき', () => {
     })
   })
 
+  it('順番は動かす前の位置で決める（少し下へ動かしただけなら、後ろのものと入れ替わらない）', () => {
+    // b の真ん中（230）より少し下。抜いて詰めた後の c の真ん中（230）より下でも、元の c の真ん中（370）より上
+    const changes = followDrop(column(), new Map([['b', { x: 40, y: 200 }]]), { x: 150, y: 250 })
+    expect(boxes(changes)).toEqual({})
+  })
+
   it('同じ順の所に落とすと元の位置に戻る（変わるものはない）', () => {
     const changes = followDrop(column(), new Map([['b', { x: 60, y: 150 }]]), { x: 150, y: 200 })
     expect(boxes(changes)).toEqual({})

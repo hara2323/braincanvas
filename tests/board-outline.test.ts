@@ -191,6 +191,33 @@ describe('formatOutline', () => {
     )
   })
 
+  it('そろえる値は向きに合わせて添え、自由な置き方の値は（値）を添えて値のない枠と見分ける', () => {
+    const nodes: BoardNode[] = [
+      {
+        ...frame('r', 0, 0, 340, 180, '横'),
+        layout: { flow: 'row', gap: 40, padding: 40, stretch: true }
+      },
+      {
+        ...frame('c', 0, 300, 340, 120, '縦'),
+        layout: { flow: 'column', gap: 20, padding: 20, stretch: true }
+      },
+      { ...frame('f', 600, 0, 700, 300, '自由'), layout: { flow: 'free' } },
+      card('a', 640, 40),
+      card('b', 940, 160)
+    ]
+    expect(outline({ nodes, edges: [] })).toBe(
+      [
+        'カード 2・枠 3・線 0',
+        '枠「横」 r  横 1 行・間隔 40・余白 40・中の枠の高さをそろえる・空',
+        '枠「自由」 f  自由な置き方（値）',
+        '  a  ## a',
+        '  b  ## b',
+        '枠「縦」 c  縦 1 列・間隔 20・余白 20・中の枠の幅をそろえる・空',
+        ''
+      ].join('\n')
+    )
+  })
+
   it('枠が見つからないときは、わけを返す', () => {
     expect(formatOutline(sample, { frame: '中' })).toEqual({
       ok: false,

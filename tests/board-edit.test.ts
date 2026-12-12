@@ -228,6 +228,26 @@ describe('applyBoardEdits', () => {
     expect(JSON.stringify(frame.layout)).toBe('{"flow":"row","gap":40,"padding":20}')
   })
 
+  it('stretch は flow・gap・padding の後に true のときだけ書き、自由な置き方の値は flow だけを書く', () => {
+    const source = JSON.stringify({
+      nodes: [
+        { id: 'g', type: 'group' },
+        { id: 'h', type: 'group', layout: { flow: 'row', gap: 20, padding: 20, stretch: true } }
+      ]
+    })
+    const result = applyBoardEdits(source, [
+      {
+        type: 'set-frame-layout',
+        id: 'g',
+        layout: { stretch: true, flow: 'row', gap: 20, padding: 40 } as never
+      },
+      { type: 'set-frame-layout', id: 'h', layout: { flow: 'free' } }
+    ])
+    const [g, h] = JSON.parse(result).nodes
+    expect(JSON.stringify(g.layout)).toBe('{"flow":"row","gap":20,"padding":40,"stretch":true}')
+    expect(h.layout).toEqual({ flow: 'free' })
+  })
+
   it('枠の並べ方を書き換え、null なら項目を消す。枠でないノードには書かない', () => {
     const source = JSON.stringify({
       nodes: [

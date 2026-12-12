@@ -551,6 +551,38 @@ describe('planEdits：並べ方の値', () => {
     expect(box(board, 'new1')).toEqual([940, 40, 260, 60])
     expect(box(board, 'g')).toEqual([600, 0, 640, 160])
   })
+
+  it('自由な置き方の値の枠には、中身が縦 1 列に見えても値を付けず、今あるものを動かさない', () => {
+    const nodes = [
+      laid(frame('f', 0, 0, 400, 400, 'F'), { flow: 'free' }),
+      card('a', 60, 40),
+      card('b', 40, 180)
+    ]
+    const { board, plan } = run(nodes, '{"op": "put", "in": "F", "items": [{"text": "## n"}]}')
+    expect(layoutOf(board, 'f')).toEqual({ flow: 'free' })
+    expect(plan.edits.some((edit) => edit.type === 'set-frame-layout')).toBe(false)
+    expect([box(board, 'a'), box(board, 'b')]).toEqual([
+      [60, 40, 260, 80],
+      [40, 180, 260, 80]
+    ])
+    expect(box(board, 'new1')).toEqual([40, 300, 260, 60])
+  })
+
+  it('そろえる値のある横 1 行の枠では、中の枠に入れて伸びると、ほかの中の枠もそろって伸びる', () => {
+    const lanes: FrameLayout = { flow: 'row', gap: 40, padding: 40, stretch: true }
+    const nodes = [
+      laid(frame('r', 0, 0, 840, 300, 'レーン'), lanes),
+      laid(frame('a', 40, 40, 340, 220, 'A'), column),
+      card('a1', 80, 80),
+      laid(frame('b', 420, 40, 340, 220, 'B'), column),
+      card('b1', 460, 80)
+    ]
+    const { board } = run(nodes, '{"op": "put", "in": "A", "items": [{"text": "## n"}]}')
+    // A は 40 + 80 + 40 + 60 + 40 = 260 になり、B も 260 にそろう
+    expect(box(board, 'a')).toEqual([40, 40, 340, 260])
+    expect(box(board, 'b')).toEqual([420, 40, 340, 260])
+    expect(box(board, 'r')).toEqual([0, 0, 800, 340])
+  })
 })
 
 describe('measureRequests', () => {

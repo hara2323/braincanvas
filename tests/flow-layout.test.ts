@@ -533,3 +533,96 @@ describe('FlowLayout：並べ方の値を付ける（adopt）', () => {
     expect(layout.layoutOf('V')).toEqual(fixed)
   })
 })
+
+describe('FlowLayout：そろえる値（stretch）と自由な置き方の値', () => {
+  const laid = (
+    id: string,
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    layout: FrameLayout
+  ): Frame => ({
+    ...frame(id, x, y, width, height),
+    layout
+  })
+  const stretched = (flow: 'column' | 'row'): FrameLayout => ({
+    flow,
+    gap: 40,
+    padding: 40,
+    stretch: true
+  })
+  const column: FrameLayout = { flow: 'column', gap: 40, padding: 40 }
+
+  it('横 1 行：中の枠の高さを中身で一番高いものにそろえ、カードの高さは変えない', () => {
+    const layout = new FlowLayout(
+      board(
+        laid('R', 0, 0, 1200, 400, stretched('row')),
+        frame('A', 40, 40, 340, 300),
+        frame('B', 420, 40, 340, 200),
+        card('c', 800, 40)
+      )
+    )
+    layout.addNode(card('n', 0, 0, 60), 'R', 3)
+    expect(boxOf(layout, 'A')).toEqual([40, 40, 340, 300])
+    expect(boxOf(layout, 'B')).toEqual([420, 40, 340, 300])
+    expect(boxOf(layout, 'c')).toEqual([800, 40, 260, 100])
+    expect(boxOf(layout, 'n')).toEqual([1100, 40, 260, 60])
+    expect(boxOf(layout, 'R')).toEqual([0, 0, 1400, 380])
+  })
+
+  it('値のある中の枠は中身にぴったりの高さからそろえ直す（一番高い枠が縮めば、みんな縮む）', () => {
+    // A の中身は 2 枚（ぴったりで 320）、B は 1 枚（ぴったりで 180）を 320 にそろえてある
+    const layout = new FlowLayout(
+      board(
+        laid('R', 0, 0, 800, 400, stretched('row')),
+        laid('A', 40, 40, 340, 320, column),
+        card('a1', 80, 80),
+        card('a2', 80, 220),
+        laid('B', 420, 40, 340, 320, column),
+        card('b1', 460, 80)
+      )
+    )
+    layout.removeWithContents('a2')
+    expect(boxOf(layout, 'A')).toEqual([40, 40, 340, 180])
+    expect(boxOf(layout, 'B')).toEqual([420, 40, 340, 180])
+    expect(boxOf(layout, 'R')).toEqual([0, 0, 800, 260])
+    layout.addNode(card('b2', 0, 0, 200), 'B', 1)
+    expect(boxOf(layout, 'B')).toEqual([420, 40, 340, 420])
+    expect(boxOf(layout, 'A')).toEqual([40, 40, 340, 420])
+    expect(boxOf(layout, 'R')).toEqual([0, 0, 800, 500])
+  })
+
+  it('縦 1 列：中の枠の幅をそろえる（カードの幅は変えない）', () => {
+    const layout = new FlowLayout(
+      board(
+        laid('C', 0, 0, 600, 600, stretched('column')),
+        frame('A', 40, 40, 300, 120),
+        frame('B', 40, 200, 500, 120),
+        card('c', 40, 360)
+      )
+    )
+    layout.addNode(card('n', 0, 0, 60), 'C', 3)
+    expect(boxOf(layout, 'A')).toEqual([40, 40, 500, 120])
+    expect(boxOf(layout, 'B')).toEqual([40, 200, 500, 120])
+    expect(boxOf(layout, 'c')).toEqual([40, 360, 260, 100])
+    expect(boxOf(layout, 'C')).toEqual([0, 0, 580, 600])
+  })
+
+  it('自由な置き方の値の枠には値を付けず、入れても今あるものを動かさない（向きも変えない）', () => {
+    // 中身は縦 1 列に見えるが、自由な置き方の値がある
+    const layout = new FlowLayout(
+      board(laid('F', 0, 0, 400, 400, { flow: 'free' }), card('a', 60, 40), card('b', 40, 180))
+    )
+    expect(layout.flowOf('F')).toBe('free')
+    expect(layout.adopt('F')).toBe(false)
+    expect(layout.layoutOf('F')).toEqual({ flow: 'free' })
+    expect(layout.flowLayoutOf('F')).toBeUndefined()
+    layout.addNode(card('n', 0, 0, 60), 'F', 2)
+    expect(boxOf(layout, 'a')).toEqual([60, 40, 260, 100])
+    expect(boxOf(layout, 'b')).toEqual([40, 180, 260, 100])
+    expect(boxOf(layout, 'n')).toEqual([40, 320, 260, 60])
+    expect(boxOf(layout, 'F')).toEqual([0, 0, 400, 420])
+    expect(() => layout.setFlow('F', 'column')).toThrow()
+  })
+})

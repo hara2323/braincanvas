@@ -35,25 +35,42 @@ export interface Card {
 /** 枠の並べ方の向き。column は縦 1 列、row は横 1 行 */
 export type LayoutFlow = 'column' | 'row'
 
-/** 枠の並べ方（ファイルの `"layout"` の項目。Figma の Auto Layout に寄せた、BrainCanvas が足した項目）。
- * 値のある枠は、中身を flow の向きに、縁との間を padding（4 辺共通）、中身どうしの間を gap にして並べ、
- * 枠の大きさを中身に合わせる。値のない枠は、人の置き方を守る */
-export interface FrameLayout {
+/** 並べる値：中身を flow の向きに、縁との間を padding（4 辺共通）、中身どうしの間を gap にして並べ、
+ * 枠の大きさを中身に合わせる。stretch なら、中の枠の高さ（縦 1 列なら幅）を、中身で一番大きいものにそろえる
+ * （Figma の Fill。カードの大きさは変えない） */
+export interface FlowFrameLayout {
   flow: LayoutFlow
   gap: number
   padding: number
+  stretch?: true
+}
+
+/** 自由な置き方の値：人の置き方を守る（Claude は並べ方の値を付けず、今あるものを動かさない） */
+export interface FreeFrameLayout {
+  flow: 'free'
+}
+
+/** 枠の並べ方（ファイルの `"layout"` の項目。Figma の Auto Layout に寄せた、BrainCanvas が足した項目）。
+ * 値のない枠は、人の置き方を守るが、Claude が中身を変えると今の並びに合う並べる値が付く */
+export type FrameLayout = FlowFrameLayout | FreeFrameLayout
+
+/** 並べる値か（自由な置き方の値と、値なしでない） */
+export function isFlowLayout(layout: FrameLayout | undefined): layout is FlowFrameLayout {
+  return layout !== undefined && layout.flow !== 'free'
 }
 
 /** `"layout"` で gap・padding を省いたときの値 */
 export const DEFAULT_LAYOUT_SPACING = 40
 
 /** ファイルの `"layout"` の値を読む。項目がなければ undefined、読めなければ 'unreadable'。
- * flow は column か row（なければ読めない）。gap・padding は 0 以上の数で、省けば DEFAULT_LAYOUT_SPACING。
- * 数は整数に丸める。ほかの項目は見ない */
+ * flow は column・row・free（なければ読めない）。free ならほかの項目は見ない。
+ * gap・padding は 0 以上の数で、省けば DEFAULT_LAYOUT_SPACING。数は整数に丸める。
+ * stretch は true か false（省けば false）。ほかの項目は見ない */
 export function readFrameLayout(value: unknown): FrameLayout | 'unreadable' | undefined {
   if (value === undefined) return undefined
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return 'unreadable'
-  const { flow, gap, padding } = value as Record<string, unknown>
+  const { flow, gap, padding, stretch } = value as Record<string, unknown>
+  if (flow === 'free') return { flow }
   if (flow !== 'column' && flow !== 'row') return 'unreadable'
   const spacing = (number: unknown): number | undefined =>
     number === undefined
@@ -64,7 +81,8 @@ export function readFrameLayout(value: unknown): FrameLayout | 'unreadable' | un
   const readGap = spacing(gap)
   const readPadding = spacing(padding)
   if (readGap === undefined || readPadding === undefined) return 'unreadable'
-  return { flow, gap: readGap, padding: readPadding }
+  if (stretch !== undefined && typeof stretch !== 'boolean') return 'unreadable'
+  return { flow, gap: readGap, padding: readPadding, ...(stretch === true ? { stretch } : {}) }
 }
 
 /** 枠（JSON Canvas の group ノード）。中に入るものは位置で決まる。missing と frame はカードと同じ

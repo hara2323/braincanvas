@@ -897,9 +897,17 @@ function roundGeometry({ x, y, width, height }: Geometry): Geometry {
   }
 }
 
-/** 並べ方を、ファイルに書く形（flow・gap・padding の順の新しいオブジェクト）にする */
-function layoutJson({ flow, gap, padding }: FrameLayout): JsonObject {
-  return { flow, gap: Math.round(gap), padding: Math.round(padding) }
+/** 並べ方を、ファイルに書く形（flow・gap・padding・stretch の順の新しいオブジェクト）にする。
+ * 自由な置き方は flow だけ。stretch は true のときだけ書く */
+function layoutJson(layout: FrameLayout): JsonObject {
+  if (layout.flow === 'free') return { flow: layout.flow }
+  const { flow, gap, padding, stretch } = layout
+  return {
+    flow,
+    gap: Math.round(gap),
+    padding: Math.round(padding),
+    ...(stretch === true ? { stretch } : {})
+  }
 }
 
 /** 値があれば項目に書き、なければ項目を消す */

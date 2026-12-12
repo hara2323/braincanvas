@@ -125,6 +125,29 @@ describe('parseBoard の枠の並べ方（layout）', () => {
     ).nodes[0]
     expect(card).not.toHaveProperty('layout')
   })
+
+  it('stretch は true のときだけ持ち（false は省いたのと同じ）、true・false でなければ読めない', () => {
+    expect(
+      layoutsOf([
+        { id: 'a', type: 'group', layout: { flow: 'row', stretch: true } },
+        { id: 'b', type: 'group', layout: { flow: 'column', stretch: false } },
+        { id: 'c', type: 'group', layout: { flow: 'row', stretch: 'yes' } }
+      ])
+    ).toEqual([
+      { flow: 'row', gap: 40, padding: 40, stretch: true },
+      { flow: 'column', gap: 40, padding: 40 },
+      undefined
+    ])
+  })
+
+  it('flow が free なら自由な置き方の値として読み、ほかの項目は見ない', () => {
+    expect(
+      layoutsOf([
+        { id: 'a', type: 'group', layout: { flow: 'free' } },
+        { id: 'b', type: 'group', layout: { flow: 'free', gap: -1, stretch: 'x' } }
+      ])
+    ).toEqual([{ flow: 'free' }, { flow: 'free' }])
+  })
 })
 
 describe('findUnreadLayouts', () => {

@@ -201,9 +201,12 @@ function describeNodeLine(node: BoardNode): string {
   return `${node.id}  ${firstLine(node.text, FIRST_LINE_MAX)}${notes.length === 0 ? '' : `  （${notes.join('・')}）`}`
 }
 
-/** 並べ方の値を短く：向き・間隔・余白 */
+/** 並べ方の値を短く：向き・間隔・余白（そろえる値があれば添える）。自由な置き方の値は、値のない枠と見分けられるようにする */
 export function describeLayout(layout: FrameLayout): string {
-  return `${FLOW_NAMES[layout.flow]}・間隔 ${layout.gap}・余白 ${layout.padding}`
+  if (layout.flow === 'free') return `${FLOW_NAMES.free}（値）`
+  const stretch =
+    layout.stretch === true ? `・中の枠の${layout.flow === 'row' ? '高さ' : '幅'}をそろえる` : ''
+  return `${FLOW_NAMES[layout.flow]}・間隔 ${layout.gap}・余白 ${layout.padding}${stretch}`
 }
 
 export function frameName(frame: { label?: string }): string {

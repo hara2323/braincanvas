@@ -10,11 +10,20 @@
 //   上・左に置いたものは、伸びたら、手前の空いている分だけ上・左へ伸ばす
 // - 並べ方の値（layout）のある枠は、中身が変わるたびに、値どおりに並べ直す：中身を並びの順に、縁との間を余白、
 //   中身どうしの間を間隔にして置き（縦 1 列は左、横 1 行は上にそろえる）、枠の大きさを中身にぴったり合わせる。
-//   名前のある枠の上は、名前の分（40）より狭くあけない。値のない枠に値を付けるのは adopt（いつ付けるかは使う側が決める）
+//   名前のある枠の上は、名前の分（40）より狭くあけない。そろえる値（stretch）があれば、中の枠の高さ（縦 1 列なら幅）を
+//   一番大きいものにそろえる。値のない枠に値を付けるのは adopt（いつ付けるかは使う側が決める）
+// - 自由な置き方の値（flow: free）のある枠は、値のない自由な置き方の枠と同じに扱い、adopt で値を付けない
 
 import { PLACEMENT_GAP } from './card-placement'
 import type { Geometry } from './board-edit'
-import { DEFAULT_LAYOUT_SPACING, type Board, type BoardNode, type FrameLayout } from './board-model'
+import {
+  DEFAULT_LAYOUT_SPACING,
+  isFlowLayout,
+  type Board,
+  type BoardNode,
+  type FlowFrameLayout,
+  type FrameLayout
+} from './board-model'
 import { buildTree, isTreeFrame, type Flow, type TreeNode } from './board-tree'
 
 /** 並べるものの間と、枠の縁との間（盤面の座標）。足すときの間隔の上限でもある */
@@ -113,28 +122,36 @@ export class FlowLayout {
     return this.flows.get(container) ?? 'column'
   }
 
-  /** 入れ物の並びの向きを変える（今ある中身は動かさない）。並べ方の値のある枠なら値の向きも変える
-   * （値のある枠を自由な置き方にはしない） */
+  /** 入れ物の並びの向きを変える（今ある中身は動かさない）。並べる値のある枠なら値の向きも変える
+   * （並べ方の値のある枠を自由な置き方にはしない。自由な置き方の値の枠の向きは変えない） */
   setFlow(container: ContainerId, flow: 'column' | 'row' | 'free'): void {
     const layout = this.layoutOf(container)
     if (layout !== undefined) {
-      if (flow === 'free') throw new Error('並べ方の値のある枠は、自由な置き方にしない')
+      if (flow === 'free' || layout.flow === 'free') {
+        throw new Error('並べ方の値のある枠の向きを、自由な置き方との間で変えない')
+      }
       this.setLayout(container!, { ...layout, flow })
     }
     this.flows.set(container, flow)
   }
 
-  /** 入れ物の並べ方の値。盤面の一番上と、値のない枠は undefined */
+  /** 入れ物の並べ方の値（自由な置き方の値も）。盤面の一番上と、値のない枠は undefined */
   layoutOf(container: ContainerId): FrameLayout | undefined {
     if (container === undefined) return undefined
     const node = this.nodes.get(container)
     return node?.type === 'group' ? node.layout : undefined
   }
 
+  /** 入れ物の並べる値（縦 1 列・横 1 行）。値どおりに並べ直す枠かを見分ける。自由な置き方の値と値のない枠は undefined */
+  flowLayoutOf(container: ContainerId): FlowFrameLayout | undefined {
+    const layout = this.layoutOf(container)
+    return isFlowLayout(layout) ? layout : undefined
+  }
+
   /** 値のない縦 1 列・横 1 行の枠に、今の並びに合う並べ方の値を付ける（並べ直すのは、次に中身が変わったとき）。
    * 向きは今の向き。間隔は今の間隔の真ん中の値、余白は今の左の余白を見て、TIGHT_BELOW より狭ければ
    * TIGHT_SPACING、そうでなければ DEFAULT_LAYOUT_SPACING にする（測れなければ DEFAULT_LAYOUT_SPACING）。
-   * 盤面の一番上、自由な置き方の枠、もう値のある枠には何もしない。値を付けたら true */
+   * 盤面の一番上、自由な置き方の枠、もう値のある枠（自由な置き方の値も）には何もしない。値を付けたら true */
   adopt(container: ContainerId): boolean {
     if (container === undefined || this.layoutOf(container) !== undefined) return false
     const frame = this.nodes.get(container)
@@ -203,7 +220,7 @@ export class FlowLayout {
     this.nodes.delete(id)
     this.parents.delete(id)
     this.childLists.delete(id)
-    if (this.layoutOf(container) !== undefined) this.reflow(container!)
+    if (this.flowLayoutOf(container) !== undefined) this.reflow(container!)
   }
 
   /** ノードの大きさを変える（左上はそのまま）。後ろのものをずらし、入れ物の大きさを合わせる */
@@ -321,8 +338,8 @@ export class FlowLayout {
     const boxes = list.map((each) => this.box(each))
     const start = this.innerStart(container)
 
-    if (this.layoutOf(container) !== undefined) {
-      if (typeof where !== 'number') throw new Error('並べ方の値のある枠には、何番目かで入れます')
+    if (this.flowLayoutOf(container) !== undefined) {
+      if (typeof where !== 'number') throw new Error('並べる値のある枠には、何番目かで入れます')
       this.anchors.delete(id)
       list.splice(where, 0, id)
     } else if (flow === 'free') {
@@ -456,7 +473,7 @@ export class FlowLayout {
     list.splice(index, 1)
     const flow = this.flowOf(container)
     const next = list[index]
-    if (this.layoutOf(container) === undefined && flow !== 'free' && next !== undefined) {
+    if (this.flowLayoutOf(container) === undefined && flow !== 'free' && next !== undefined) {
       const axis = flow === 'row' ? 'x' : 'y'
       const pull = this.box(id)[axis] - this.box(next)[axis]
       for (const later of list.slice(index)) {
@@ -470,7 +487,7 @@ export class FlowLayout {
   /** id の大きさが before から変わったので、入れ物の中の後ろのものをずらし、入れ物の大きさを合わせる */
   private childResized(id: string, before: Geometry): void {
     const container = this.parents.get(id)
-    if (this.layoutOf(container) !== undefined) {
+    if (this.flowLayoutOf(container) !== undefined) {
       this.reflow(container!)
       return
     }
@@ -548,47 +565,30 @@ export class FlowLayout {
     }
   }
 
-  /** 並べ方の値のある枠の中を、値どおりに並べ直し、枠の大きさを中身にぴったり合わせる（左上は動かさない）。
+  /** 並べる値のある枠の中を、値どおりに並べ直し、枠の大きさを中身にぴったり合わせる（左上は動かさない）。
+   * そろえる値（stretch）があれば、先に中の枠の高さ（縦 1 列なら幅）を、中身で一番大きいものにそろえる。
    * 名前のある枠の上は、間隔・余白が LABELED_FRAME_GAP より狭くても LABELED_FRAME_GAP あける。
    * 中身がなければ、新しい枠と同じ大きさにする。大きさが変わったら、その枠の入れ物へ伝える */
   private reflow(frameId: string): void {
     const frame = this.nodes.get(frameId)
-    if (frame?.type !== 'group' || frame.layout === undefined) return
-    const { flow, gap, padding } = frame.layout
+    const layout = this.flowLayoutOf(frameId)
+    if (frame === undefined || layout === undefined) return
     const list = this.children(frameId)
-    const labeled = (id: string): boolean => {
-      const node = this.nodes.get(id)
-      return node?.type === 'group' && node.label !== undefined
+    if (layout.stretch === true) {
+      this.stretchFrames(list, layout.flow === 'row' ? 'height' : 'width')
     }
-    const labelPad = Math.max(padding, LABELED_FRAME_GAP)
-    // 縦 1 列は先頭が、横 1 行はどれかが名前のある枠なら、上の余白を名前の分あける
-    const top = (flow === 'column' ? labeled(list[0] ?? '') : list.some(labeled))
-      ? labelPad
-      : padding
-    const axis: Axis = flow === 'row' ? 'x' : 'y'
+    const axis: Axis = layout.flow === 'row' ? 'x' : 'y'
     const cross: Axis = axis === 'x' ? 'y' : 'x'
-    const start = { x: frame.x + padding, y: frame.y + top }
+    const start = { x: frame.x + layout.padding, y: frame.y + this.topPadding(frameId, layout) }
     let cursor = start[axis]
     for (const [index, id] of list.entries()) {
-      if (index > 0) cursor += axis === 'y' && labeled(id) ? Math.max(gap, LABELED_FRAME_GAP) : gap
+      if (index > 0) cursor += this.gapBefore(id, layout)
       const box = this.box(id)
       const target = { x: 0, y: 0, [axis]: cursor, [cross]: start[cross] }
       this.shift(id, target.x - box.x, target.y - box.y)
       cursor += size(box, axis)
     }
-    const boxes = list.map((id) => this.box(id))
-    const width =
-      boxes.length === 0
-        ? MIN_FRAME_WIDTH
-        : flow === 'row'
-          ? cursor + padding - frame.x
-          : padding + Math.max(...boxes.map((box) => box.width)) + padding
-    const height =
-      boxes.length === 0
-        ? EMPTY_FRAME_HEIGHT
-        : flow === 'row'
-          ? top + Math.max(...boxes.map((box) => box.height)) + padding
-          : cursor + padding - frame.y
+    const { width, height } = this.fittedSize(frameId, layout)
     if (width === frame.width && height === frame.height) return
     const before = boxOf(frame)
     frame.width = width
@@ -596,10 +596,71 @@ export class FlowLayout {
     this.childResized(frameId, before)
   }
 
+  /** 並べる値のある枠を、中身にぴったり合わせた大きさ。中身の今の大きさから決める（中身の位置には頼らない）。
+   * 中身がなければ、新しい枠と同じ大きさ */
+  private fittedSize(frameId: string, layout: FlowFrameLayout): { width: number; height: number } {
+    const list = this.children(frameId)
+    if (list.length === 0) return { width: MIN_FRAME_WIDTH, height: EMPTY_FRAME_HEIGHT }
+    const axis: Axis = layout.flow === 'row' ? 'x' : 'y'
+    const cross: Axis = axis === 'x' ? 'y' : 'x'
+    const boxes = list.map((id) => this.box(id))
+    let along = 0
+    for (const [index, id] of list.entries()) {
+      if (index > 0) along += this.gapBefore(id, layout)
+      along += size(boxes[index], axis)
+    }
+    const across = Math.max(...boxes.map((box) => size(box, cross)))
+    const top = this.topPadding(frameId, layout)
+    const { padding } = layout
+    return layout.flow === 'row'
+      ? { width: padding + along + padding, height: top + across + padding }
+      : { width: padding + across + padding, height: top + along + padding }
+  }
+
+  /** 並べる値のある枠の上の余白。縦 1 列は先頭が、横 1 行はどれかが名前のある枠なら、名前の分（LABELED_FRAME_GAP）より狭くしない */
+  private topPadding(frameId: string, layout: FlowFrameLayout): number {
+    const list = this.children(frameId)
+    const labeled =
+      layout.flow === 'column'
+        ? this.isLabeledFrame(list[0])
+        : list.some((id) => this.isLabeledFrame(id))
+    return labeled ? Math.max(layout.padding, LABELED_FRAME_GAP) : layout.padding
+  }
+
+  /** 並べる値のある枠の中で、id の前にあける間隔。縦 1 列の名前のある枠の前は、名前の分（LABELED_FRAME_GAP）より狭くしない */
+  private gapBefore(id: string, layout: FlowFrameLayout): number {
+    return layout.flow === 'column' && this.isLabeledFrame(id)
+      ? Math.max(layout.gap, LABELED_FRAME_GAP)
+      : layout.gap
+  }
+
+  private isLabeledFrame(id: string | undefined): boolean {
+    const node = id === undefined ? undefined : this.nodes.get(id)
+    return node?.type === 'group' && node.label !== undefined
+  }
+
+  /** 並びの中の枠の dimension（高さか幅）を、中身（カードも数える）で一番大きいものにそろえる（左上は動かさない）。
+   * そろえる前の大きさは、並べる値のある枠なら中身にぴったりの大きさ、それ以外は今の大きさとする
+   * （値のない枠は、人が決めた大きさと、そろえて伸びた大きさを見分けられないので、一度伸びたら縮まない） */
+  private stretchFrames(list: readonly string[], dimension: 'width' | 'height'): void {
+    if (list.length === 0) return
+    const natural = (id: string): number => {
+      const layout = this.flowLayoutOf(id)
+      return layout === undefined
+        ? this.nodes.get(id)![dimension]
+        : this.fittedSize(id, layout)[dimension]
+    }
+    const target = Math.max(...list.map(natural))
+    for (const id of list) {
+      const node = this.nodes.get(id)!
+      if (node.type === 'group') node[dimension] = target
+    }
+  }
+
   /** 枠の大きさを中身に合わせる。変わったら、その枠の入れ物へ伝える */
   private fit(container: ContainerId): void {
     if (container === undefined) return
-    if (this.layoutOf(container) !== undefined) {
+    if (this.flowLayoutOf(container) !== undefined) {
       this.reflow(container)
       return
     }

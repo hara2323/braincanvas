@@ -238,6 +238,33 @@ describe('formatOutline', () => {
     )
   })
 
+  it('列ごとに積むは列の数を添え、中身を列ごとの見出しの下に出す（空の列も出す）', () => {
+    const nodes: BoardNode[] = [
+      {
+        ...frame('s', 0, 0, 940, 460, '積む'),
+        layout: { flow: 'stacks', columns: 3, gap: 40, padding: 40, stretch: true }
+      },
+      card('d', 340, 40),
+      card('a', 40, 40),
+      card('b', 40, 180),
+      card('c', 40, 320)
+    ]
+    expect(outline({ nodes, edges: [] })).toBe(
+      [
+        'カード 4・枠 1・線 0',
+        '枠「積む」 s  列ごとに積む 3 列・間隔 40・余白 40・中の枠の幅をそろえる',
+        '  1 列目（3）',
+        '    a  ## a',
+        '    b  ## b',
+        '    c  ## c',
+        '  2 列目（1）',
+        '    d  ## d',
+        '  3 列目（空）',
+        ''
+      ].join('\n')
+    )
+  })
+
   it('枠が見つからないときは、わけを返す', () => {
     expect(formatOutline(sample, { frame: '中' })).toEqual({
       ok: false,

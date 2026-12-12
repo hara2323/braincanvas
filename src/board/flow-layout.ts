@@ -10,23 +10,25 @@
 //   上・左に置いたものは、伸びたら、手前の空いている分だけ上・左へ伸ばす
 // - 並べ方の値（layout）のある枠は、中身が変わるたびに、値どおりに並べ直す：中身を並びの順に、縁との間を余白、
 //   中身どうしの間を間隔にして置き（縦 1 列は左、横 1 行は上にそろえる。格子は左から右へ列の数ずつ並べて折り返し、
-//   ます目の左上にそろえる）、枠の大きさを中身にぴったり合わせる。
+//   ます目の左上にそろえる。列ごとに積むは、列ごとに上から積み、列の左にそろえる）、枠の大きさを中身にぴったり合わせる。
 //   名前のある枠の上は、名前の分（40）より狭くあけない。そろえる値（stretch）があれば、中の枠の高さ（縦 1 列なら幅）を
 //   一番大きいものにそろえる。値のない枠に値を付けるのは adopt（いつ付けるかは使う側が決める）
+// - 列ごとに積む枠では、どの列に入るかを中身ごとに覚える（始めは位置で列に分ける）。空になった列は詰め、
+//   空の列はいつも右の端に、列の数まで置く（幅はカードの幅）。列が列の数より多くなったら、多い分を一番右の列の下に入れる
 // - 自由な置き方の値（flow: free）のある枠は、値のない自由な置き方の枠と同じに扱い、adopt で値を付けない
 
 import { PLACEMENT_GAP } from './card-placement'
 import type { Geometry } from './board-edit'
 import {
   DEFAULT_LAYOUT_SPACING,
-  gridColumns,
   isFlowLayout,
+  layoutColumns,
   type Board,
   type BoardNode,
   type FlowFrameLayout,
   type FrameLayout
 } from './board-model'
-import { buildTree, isTreeFrame, type Flow, type TreeNode } from './board-tree'
+import { buildTree, isTreeFrame, stackColumnsOf, type Flow, type TreeNode } from './board-tree'
 
 /** 並べるものの間と、枠の縁との間（盤面の座標）。足すときの間隔の上限でもある */
 export const FLOW_GAP = PLACEMENT_GAP
@@ -41,6 +43,8 @@ const TIGHT_SPACING = 20
 /** 中身のない新しい枠の高さと、新しい枠の幅の下限（カードの幅 260 と両側の余白） */
 export const EMPTY_FRAME_HEIGHT = 120
 export const MIN_FRAME_WIDTH = 260 + 2 * FLOW_GAP
+/** 列ごとに積む枠の空の列の幅（カードの幅） */
+const EMPTY_COLUMN_WIDTH = MIN_FRAME_WIDTH - 2 * FLOW_GAP
 
 /** 入れ物：枠の id か、盤面の一番上（undefined） */
 export type ContainerId = string | undefined
@@ -50,6 +54,16 @@ export type FreeSpot =
   | { side: 'end' }
   | { side: 'top' }
   | { side: 'above' | 'below' | 'leftOf' | 'rightOf'; ref: string }
+
+/** 列ごとに積む枠で入れる所：左から column 本目の列（空でない列で数える）の index 番目。
+ * fresh なら、その位置に新しい列を作って入れる（column 本目から右の列は 1 つ右へずれる）。
+ * column が空でない列の数以上なら、右の端に新しい列を作る。列の数（値の columns）より多くは作らない
+ * （作れないときは、column に一番近い列に入れる） */
+export interface StackSpot {
+  column: number
+  index: number
+  fresh?: boolean
+}
 
 type Axis = 'x' | 'y'
 
@@ -74,6 +88,8 @@ export class FlowLayout {
   private readonly reaches = new Map<string, { right: number; bottom: number }>()
   // 自由な置き方の入れ物で、相手の上（y）か左（x）に置いたノード。伸びたら、その向きの手前へ伸ばす
   private readonly anchors = new Map<string, Axis>()
+  // 列ごとに積む枠にじかに入っているノードの、列の番号（並べ直すたびに、空でない列を左から 0, 1, … に振り直す）
+  private readonly columnOf = new Map<string, number>()
 
   /** 位置の書いてあるノードで入れ子を組み立てる（位置のないノードは扱わない）。ノードは写しを持つ。
    * 盤面の一番上は、いつも自由な置き方にする */
@@ -94,6 +110,14 @@ export class FlowLayout {
         this.nodes.set(item.node.id, { ...item.node })
         this.parents.set(item.node.id, container)
         if (isTreeFrame(item)) visit(item.children, item.flow, item.node.id, item.node.layout)
+      }
+      if (layout?.flow === 'stacks') {
+        stackColumnsOf(
+          items.map((item) => item.node),
+          layout.columns ?? 1
+        ).forEach((column, index) => {
+          for (const node of column) this.columnOf.set(node.id, index)
+        })
       }
     }
     visit(tree.items, 'free', undefined)
@@ -125,12 +149,19 @@ export class FlowLayout {
   }
 
   /** 入れ物の並びの向きを変える（今ある中身は動かさない）。並べる値のある枠なら値の向きも変える
-   * （並べ方の値のある枠を自由な置き方にはしない。自由な置き方の値の枠と格子の枠の向きは変えない） */
+   * （並べ方の値のある枠を自由な置き方にはしない。自由な置き方の値の枠と、格子・列ごとに積むの枠の向きは変えない） */
   setFlow(container: ContainerId, flow: 'column' | 'row' | 'free'): void {
     const layout = this.layoutOf(container)
     if (layout !== undefined) {
-      if (flow === 'free' || layout.flow === 'free' || layout.flow === 'grid') {
-        throw new Error('並べ方の値のある枠の向きを、自由な置き方・格子との間で変えない')
+      if (
+        flow === 'free' ||
+        layout.flow === 'free' ||
+        layout.flow === 'grid' ||
+        layout.flow === 'stacks'
+      ) {
+        throw new Error(
+          '並べ方の値のある枠の向きを、自由な置き方・格子・列ごとに積むとの間で変えない'
+        )
       }
       this.setLayout(container!, {
         flow,
@@ -188,13 +219,18 @@ export class FlowLayout {
   }
 
   /** 枠の並べ方の値を layout にし、並べる値なら、すぐ値どおりに並べ直す（値が同じでも並べ直す）。
-   * 自由な置き方の値なら、今あるものは動かさない。そろえる値を外したら、値のある中の枠を中身にぴったりの大きさに戻す */
+   * 自由な置き方の値なら、今あるものは動かさない。そろえる値を外したら、値のある中の枠を中身にぴったりの大きさに戻す。
+   * ほかの向きから列ごとに積むにしたら、中身を今の位置で列に分ける（列ごとに積むのまま列の数を変えたら、
+   * 列はそのままで、減った列の中身は一番右の列の下に入れる） */
   applyLayout(frameId: string, layout: FrameLayout): void {
     const before = this.flowLayoutOf(frameId)
     this.rememberChain(this.parents.get(frameId))
     this.setLayout(frameId, layout)
     this.flows.set(frameId, layout.flow)
     if (!isFlowLayout(layout)) return
+    if (layout.flow === 'stacks' && before?.flow !== 'stacks') {
+      this.setStackColumns(frameId, this.filledStackColumns(frameId))
+    }
     if (before?.stretch === true && layout.stretch !== true) {
       for (const id of this.children(frameId)) this.refit(id)
     }
@@ -215,7 +251,7 @@ export class FlowLayout {
   /** 新しいノードを入れ物の where（並びなら何番目か、自由な置き方なら置く所）に入れる。枠なら中身のない枠として扱う
    * （並べ方の値があればその向き、なければ縦 1 列）。値のない新しい枠の余白は、同じ入れ物の中身のある枠に合わせ
    * （なければ FLOW_GAP）、中身を入れたらその余白で大きさを合わせる */
-  addNode(node: BoardNode, container: ContainerId, where: number | FreeSpot): void {
+  addNode(node: BoardNode, container: ContainerId, where: number | FreeSpot | StackSpot): void {
     this.nodes.set(node.id, { ...node })
     if (node.type === 'group') {
       this.childLists.set(node.id, [])
@@ -235,19 +271,26 @@ export class FlowLayout {
       this.nodes.delete(each)
       this.parents.delete(each)
       this.childLists.delete(each)
+      this.columnOf.delete(each)
     }
     return removed
   }
 
-  /** 枠だけを消す。中身はその場に残し、枠が入っていた入れ物の、枠のあった位置に入れる。
-   * 入れ物に並べ方の値があれば、値どおりに並べ直す */
+  /** 枠だけを消す。中身はその場に残し、枠が入っていた入れ物の、枠のあった位置に入れる
+   * （列ごとに積む枠なら、枠のあった列の、枠のあった所）。入れ物に並べ方の値があれば、値どおりに並べ直す */
   removeFrameOnly(id: string): void {
     const container = this.parents.get(id)
     this.rememberChain(container)
     const list = this.listOf(container)
     const kids = this.children(id)
+    const column = this.columnOf.get(id)
     list.splice(list.indexOf(id), 1, ...kids)
-    for (const kid of kids) this.parents.set(kid, container)
+    for (const kid of kids) {
+      this.parents.set(kid, container)
+      if (column === undefined) this.columnOf.delete(kid)
+      else this.columnOf.set(kid, column)
+    }
+    this.columnOf.delete(id)
     this.nodes.delete(id)
     this.parents.delete(id)
     this.childLists.delete(id)
@@ -384,8 +427,10 @@ export class FlowLayout {
   }
 
   /** id（新しいものか、detach で抜いたもの）を、入れ物の where に入れて位置を決める（中身ごと動かす）。
-   * 並び（縦 1 列・横 1 行）には何番目かで入れる。自由な置き方の入れ物には置く所で入れ、番号なら今あるものの下に足す */
-  insert(id: string, container: ContainerId, where: number | FreeSpot): void {
+   * 並び（縦 1 列・横 1 行）には何番目かで入れる。自由な置き方の入れ物には置く所で入れ、番号なら今あるものの下に足す。
+   * 列ごとに積む枠には列と列の中の番号（StackSpot）で入れる。番号なら、並びの順（左の列から）の何番目かとして入れる
+   * （一番後ろなら、空でない一番右の列の下） */
+  insert(id: string, container: ContainerId, where: number | FreeSpot | StackSpot): void {
     this.rememberChain(container)
     const list = this.listOf(container)
     const flow = this.flowOf(container)
@@ -393,12 +438,16 @@ export class FlowLayout {
     const boxes = list.map((each) => this.box(each))
     const start = this.innerStart(container)
 
-    if (this.flowLayoutOf(container) !== undefined) {
+    if (this.flowLayoutOf(container)?.flow === 'stacks') {
+      if (isFreeSpot(where)) throw new Error('列ごとに積む枠には、列と番号か、何番目かで入れます')
+      this.anchors.delete(id)
+      this.insertIntoStack(id, container!, where)
+    } else if (this.flowLayoutOf(container) !== undefined) {
       if (typeof where !== 'number') throw new Error('並べる値のある枠には、何番目かで入れます')
       this.anchors.delete(id)
       list.splice(where, 0, id)
     } else if (flow === 'free') {
-      this.placeFree(id, container, typeof where === 'number' ? { side: 'end' } : where)
+      this.placeFree(id, container, isFreeSpot(where) ? where : { side: 'end' })
     } else {
       if (typeof where !== 'number') throw new Error('並びの入れ物には、何番目かで入れます')
       const index = where
@@ -526,6 +575,7 @@ export class FlowLayout {
     const index = list.indexOf(id)
     if (index < 0) return
     list.splice(index, 1)
+    this.columnOf.delete(id)
     const flow = this.flowOf(container)
     const next = list[index]
     if (this.flowLayoutOf(container) === undefined && flow !== 'free' && next !== undefined) {
@@ -546,6 +596,7 @@ export class FlowLayout {
     const index = list.indexOf(id)
     if (index >= 0) list.splice(index, 1)
     this.parents.delete(id)
+    this.columnOf.delete(id)
   }
 
   /** id の大きさが before から変わったので、入れ物の中の後ろのものをずらし、入れ物の大きさを合わせる */
@@ -653,6 +704,10 @@ export class FlowLayout {
       this.arrangeGrid(frameId, layout)
       return
     }
+    if (layout.flow === 'stacks') {
+      this.arrangeStacks(frameId, layout)
+      return
+    }
     const frame = this.nodes.get(frameId)!
     const list = this.children(frameId)
     if (layout.stretch === true) {
@@ -679,6 +734,117 @@ export class FlowLayout {
     if (node === undefined || layout === undefined) return
     this.arrangeContents(id, layout)
     Object.assign(node, this.fittedSize(id, layout))
+  }
+
+  /** 列ごとに積むの中身を置く：左の列から、列ごとに上から積む（列の左にそろえる）。列の幅はその列で一番広いもの
+   * （空の列は EMPTY_COLUMN_WIDTH）。先に列を詰め直す（空になった列を詰め、多い列を一番右の列の下に入れる）。
+   * そろえる値があれば、先に中の枠の幅を同じ列で一番広いものにそろえる */
+  private arrangeStacks(frameId: string, layout: FlowFrameLayout): void {
+    const frame = this.nodes.get(frameId)!
+    const lists = this.stackColumns(frameId)
+    this.setStackColumns(frameId, lists)
+    if (layout.stretch === true) {
+      for (const ids of lists) this.stretchFrames(ids, 'width')
+    }
+    const top = frame.y + this.topPadding(frameId, layout)
+    let x = frame.x + layout.padding
+    for (const [index, ids] of lists.entries()) {
+      if (index > 0) x += layout.gap
+      let y = top
+      for (const [row, id] of ids.entries()) {
+        if (row > 0) y += this.gapBefore(id, layout)
+        const box = this.box(id)
+        this.shift(id, x - box.x, y - box.y)
+        y += box.height
+      }
+      x += this.stackWidth(ids)
+    }
+  }
+
+  /** 列ごとに積む枠の列（左から。列の中は上から下）。空の列は右の端に、列の数（値の columns）まで足す。
+   * 覚えている列が列の数より多ければ、多い分の中身を列の順に、一番右の列の下に足して返す */
+  stackColumns(frameId: string): string[][] {
+    const layout = this.flowLayoutOf(frameId)
+    const columns = layout === undefined ? 1 : layoutColumns(layout)
+    const stored = new Map<number, string[]>()
+    for (const id of this.children(frameId)) {
+      const column = this.columnOf.get(id) ?? 0
+      stored.set(column, [...(stored.get(column) ?? []), id])
+    }
+    const filled = [...stored.entries()].sort((a, b) => a[0] - b[0]).map(([, ids]) => ids)
+    return withColumnCount(filled, columns)
+  }
+
+  /** 枠の中身を、空でない列に分けたもの。列ごとに積む枠なら覚えている列、ほかの枠なら今の位置で分けた列
+   * （列の数で丸めない） */
+  private filledStackColumns(frameId: string): string[][] {
+    if (this.flowLayoutOf(frameId)?.flow === 'stacks') {
+      return this.stackColumns(frameId).filter((ids) => ids.length > 0)
+    }
+    const boxes = this.children(frameId).map((id) => ({ id, ...this.box(id) }))
+    return stackColumnsOf(boxes, Number.MAX_SAFE_INTEGER).map((column) =>
+      column.map((box) => box.id)
+    )
+  }
+
+  /** 列ごとに積む枠の列を lists にする（並びの順を左の列から並べ直し、列の番号を左から 0, 1, … に振り直す。
+   * 空の列は数えない） */
+  private setStackColumns(frameId: string, lists: readonly (readonly string[])[]): void {
+    const filled = lists.filter((ids) => ids.length > 0)
+    const list = this.listOf(frameId)
+    list.splice(0, list.length, ...filled.flat())
+    filled.forEach((ids, column) => {
+      for (const id of ids) this.columnOf.set(id, column)
+    })
+  }
+
+  /** 列ごとに積む枠 frameId の where に id を入れる（並べ直すのは使う側） */
+  private insertIntoStack(id: string, frameId: string, where: number | StackSpot): void {
+    const layout = this.flowLayoutOf(frameId)!
+    const lists = this.stackColumns(frameId)
+      .filter((ids) => ids.length > 0)
+      .map((ids) => [...ids])
+    const spot = typeof where === 'number' ? stackSpotAt(lists, where) : where
+    const room = lists.length < layoutColumns(layout)
+    if (room && (spot.fresh === true || spot.column >= lists.length)) {
+      lists.splice(Math.min(Math.max(spot.column, 0), lists.length), 0, [id])
+    } else if (lists.length === 0) {
+      lists.push([id])
+    } else {
+      const column = lists[Math.min(Math.max(spot.column, 0), lists.length - 1)]
+      column.splice(Math.min(Math.max(spot.index, 0), column.length), 0, id)
+    }
+    this.setStackColumns(frameId, lists)
+  }
+
+  /** 列ごとに積む枠の列 ids の幅（一番広いもの。空の列は EMPTY_COLUMN_WIDTH） */
+  private stackWidth(ids: readonly string[]): number {
+    if (ids.length === 0) return EMPTY_COLUMN_WIDTH
+    return Math.max(...ids.map((id) => this.box(id).width))
+  }
+
+  /** 列ごとに積む枠の列の幅を並べたものから、枠の幅を出す */
+  private stacksWidth(widths: readonly number[], layout: FlowFrameLayout): number {
+    return layout.padding * 2 + sum(widths) + layout.gap * (widths.length - 1)
+  }
+
+  /** 列ごとに積む枠を、中身にぴったり合わせた大きさ（高さは一番高い列で決まる） */
+  private stacksSize(frameId: string, layout: FlowFrameLayout): { width: number; height: number } {
+    const lists = this.stackColumns(frameId)
+    const heights = lists.map((ids) =>
+      ids.reduce(
+        (total, id, row) =>
+          total + (row > 0 ? this.gapBefore(id, layout) : 0) + this.box(id).height,
+        0
+      )
+    )
+    return {
+      width: this.stacksWidth(
+        lists.map((ids) => this.stackWidth(ids)),
+        layout
+      ),
+      height: this.topPadding(frameId, layout) + Math.max(...heights) + layout.padding
+    }
   }
 
   /** 格子の中身を置く：左から右へ列の数ずつ並べ、上から下へ折り返す。列の幅はその列で一番広いもの、行の高さは
@@ -713,7 +879,7 @@ export class FlowLayout {
   private gridPlan(
     frameId: string,
     layout: FlowFrameLayout,
-    columns = gridColumns(layout)
+    columns = layoutColumns(layout)
   ): { rows: string[][]; widths: number[]; heights: number[]; rowGaps: number[]; top: number } {
     const list = this.children(frameId)
     const rows: string[][] = []
@@ -736,7 +902,7 @@ export class FlowLayout {
   private gridSize(
     frameId: string,
     layout: FlowFrameLayout,
-    columns = gridColumns(layout)
+    columns = layoutColumns(layout)
   ): { width: number; height: number } {
     const { widths, heights, rowGaps, top } = this.gridPlan(frameId, layout, columns)
     return {
@@ -746,8 +912,9 @@ export class FlowLayout {
   }
 
   /** 枠を幅 width にするなら、何列にするのがよいか：列の数ごとに、間隔と余白を layout（省けば枠の並べる値）にした
-   * 中身にぴったりの格子の幅を出し、width に一番近いもの（同じなら少ない方）。1 から中身の数まで
-   * （中身がないか、並べる値がなければ 1） */
+   * 中身にぴったりの幅を出し、width に一番近いもの（同じなら少ない方）。1 から中身の数まで
+   * （中身がないか、並べる値がなければ 1）。layout が列ごとに積むなら列ごとに積むの幅（今の列のまま、
+   * 列を減らすなら多い分を一番右の列に入れ、増やすなら空の列を足す）、ほかは格子の幅で比べる */
   columnsForWidth(
     frameId: string,
     width: number,
@@ -755,10 +922,18 @@ export class FlowLayout {
   ): number {
     const count = this.children(frameId).length
     if (layout === undefined || count === 0) return 1
+    const filled = layout.flow === 'stacks' ? this.filledStackColumns(frameId) : []
+    const widthFor = (columns: number): number =>
+      layout.flow === 'stacks'
+        ? this.stacksWidth(
+            withColumnCount(filled, columns).map((ids) => this.stackWidth(ids)),
+            layout
+          )
+        : this.gridSize(frameId, layout, columns).width
     let best = 1
     let bestDistance = Infinity
     for (let columns = 1; columns <= count; columns++) {
-      const distance = Math.abs(this.gridSize(frameId, layout, columns).width - width)
+      const distance = Math.abs(widthFor(columns) - width)
       if (distance < bestDistance) {
         best = columns
         bestDistance = distance
@@ -773,6 +948,7 @@ export class FlowLayout {
     const list = this.children(frameId)
     if (list.length === 0) return { width: MIN_FRAME_WIDTH, height: EMPTY_FRAME_HEIGHT }
     if (layout.flow === 'grid') return this.gridSize(frameId, layout)
+    if (layout.flow === 'stacks') return this.stacksSize(frameId, layout)
     const axis: Axis = layout.flow === 'row' ? 'x' : 'y'
     const cross: Axis = axis === 'x' ? 'y' : 'x'
     const boxes = list.map((id) => this.box(id))
@@ -789,19 +965,23 @@ export class FlowLayout {
       : { width: padding + across + padding, height: top + along + padding }
   }
 
-  /** 並べる値のある枠の上の余白。縦 1 列は先頭が、横 1 行はどれかが名前のある枠なら、名前の分（LABELED_FRAME_GAP）より狭くしない */
+  /** 並べる値のある枠の上の余白。縦 1 列は先頭が、列ごとに積むはどれかの列の先頭が、横 1 行はどれかが
+   * 名前のある枠なら、名前の分（LABELED_FRAME_GAP）より狭くしない */
   private topPadding(frameId: string, layout: FlowFrameLayout): number {
     const list = this.children(frameId)
     const labeled =
       layout.flow === 'column'
         ? this.isLabeledFrame(list[0])
-        : list.some((id) => this.isLabeledFrame(id))
+        : layout.flow === 'stacks'
+          ? this.stackColumns(frameId).some((ids) => this.isLabeledFrame(ids[0]))
+          : list.some((id) => this.isLabeledFrame(id))
     return labeled ? Math.max(layout.padding, LABELED_FRAME_GAP) : layout.padding
   }
 
-  /** 並べる値のある枠の中で、id の前にあける間隔。縦 1 列の名前のある枠の前は、名前の分（LABELED_FRAME_GAP）より狭くしない */
+  /** 並べる値のある枠の中で、id の前にあける間隔。縦に積む所（縦 1 列・列ごとに積むの列）の名前のある枠の前は、
+   * 名前の分（LABELED_FRAME_GAP）より狭くしない */
   private gapBefore(id: string, layout: FlowFrameLayout): number {
-    return layout.flow === 'column' && this.isLabeledFrame(id)
+    return (layout.flow === 'column' || layout.flow === 'stacks') && this.isLabeledFrame(id)
       ? Math.max(layout.gap, LABELED_FRAME_GAP)
       : layout.gap
   }
@@ -878,6 +1058,33 @@ export class FlowLayout {
     }
     return gap
   }
+}
+
+function isFreeSpot(where: number | FreeSpot | StackSpot): where is FreeSpot {
+  return typeof where === 'object' && 'side' in where
+}
+
+/** 空でない列 filled を、columns 本の列にする：多ければ多い分の中身を列の順に columns 本目の列の下に足し、
+ * 少なければ空の列を右に足す */
+function withColumnCount(filled: readonly string[][], columns: number): string[][] {
+  const limit = Math.max(1, columns)
+  const lists =
+    filled.length <= limit
+      ? filled.map((ids) => [...ids])
+      : [...filled.slice(0, limit - 1).map((ids) => [...ids]), filled.slice(limit - 1).flat()]
+  while (lists.length < limit) lists.push([])
+  return lists
+}
+
+/** 空でない列 lists で、並びの順（左の列から）の index 番目に入れる所。一番後ろなら、一番右の列の下 */
+function stackSpotAt(lists: readonly (readonly string[])[], index: number): StackSpot {
+  let start = 0
+  for (const [column, ids] of lists.entries()) {
+    if (index < start + ids.length) return { column, index: Math.max(0, index - start) }
+    start += ids.length
+  }
+  const last = Math.max(0, lists.length - 1)
+  return { column: last, index: lists[last]?.length ?? 0 }
 }
 
 function boxOf(node: Geometry): Geometry {

@@ -2,14 +2,15 @@
 // ノードの四角をすっかり含む枠のうち、一番内側の枠を親とする。
 // 枠の中の並びの向き（縦 1 列・横 1 行・自由な置き方）も、位置から見分ける。
 // ただし、並べ方の値（layout）のある枠は、値の向きとし、中身もその向きの順に並べる
+// （列ごとに積む枠は、中身を位置で列に分け、左の列から順に、列の中は上から下に並べる）
 
 import { boxContains, boxesOverlap, type Geometry } from './board-edit'
 import type { Board, BoardNode, Card, Frame, FrameLayout } from './board-model'
 
 /** 並びの向き。column は縦 1 列（上下に重ならずに積まれ、どれも横の範囲が重なる）、row は横 1 行
  * （左右に重ならずに並び、どれも縦の範囲が重なる）、free はどちらでもない置き方、empty は中身がない。
- * 中身が 1 つなら column とする。grid（格子）は並べ方の値のある枠だけで、位置からは見分けない */
-export type Flow = 'column' | 'row' | 'grid' | 'free' | 'empty'
+ * 中身が 1 つなら column とする。grid（格子）と stacks（列ごとに積む）は並べ方の値のある枠だけで、位置からは見分けない */
+export type Flow = 'column' | 'row' | 'grid' | 'stacks' | 'free' | 'empty'
 
 /** 入れ子の中の枠。children はその枠にじかに入っているもの（並びの順）。
  * 並べ方の値のある枠の flow は値の向き（中身がなければ empty） */
@@ -60,7 +61,11 @@ export function buildTree(board: Board): BoardTree {
     layout?: FrameLayout
   ): { flow: Flow; children: TreeNode[] } => {
     const flow = layout === undefined || nodes.length === 0 ? flowOf(nodes) : layout.flow
-    return { flow, children: inFlowOrder(nodes, flow).map(toTreeNode) }
+    const ordered =
+      layout?.flow === 'stacks'
+        ? stackColumnsOf(nodes, layout.columns ?? 1).flat()
+        : inFlowOrder(nodes, flow)
+    return { flow, children: ordered.map(toTreeNode) }
   }
   const toTreeNode = (node: BoardNode): TreeNode =>
     node.type === 'group'
@@ -138,6 +143,26 @@ function rangesShareSpan(nodes: readonly Geometry[], axis: Axis): boolean {
 /** 並びの順に並べる。横 1 行は左から右、それ以外（格子も）は上から下（同じ高さなら左から右） */
 export function inFlowOrder<T extends Geometry>(items: readonly T[], flow: Flow): T[] {
   return flow === 'row' ? [...items].sort((a, b) => a.x - b.x || a.y - b.y) : byReadingOrder(items)
+}
+
+/** 列ごとに積む枠の中身を、位置で列に分ける（左の列から。列の中は上から下、同じ高さなら左から右）。
+ * 横の範囲が重なるものを同じ列とする（重なりを左から順にたどる）。列が columns より多ければ、多い分の列の中身を
+ * 列の順に、columns 本目の列の下に足す。列が columns より少なければ少ないまま返す（足りない列は空の列として右に足す） */
+export function stackColumnsOf<T extends Geometry>(items: readonly T[], columns: number): T[][] {
+  const groups: { items: T[]; right: number }[] = []
+  for (const item of [...items].sort((a, b) => a.x - b.x || a.y - b.y)) {
+    const last = groups.at(-1)
+    if (last !== undefined && item.x < last.right) {
+      last.items.push(item)
+      last.right = Math.max(last.right, item.x + item.width)
+    } else {
+      groups.push({ items: [item], right: item.x + item.width })
+    }
+  }
+  const lists = groups.map((group) => byReadingOrder(group.items))
+  const limit = Math.max(1, columns)
+  if (lists.length <= limit) return lists
+  return [...lists.slice(0, limit - 1), lists.slice(limit - 1).flat()]
 }
 
 /** 上から下、同じ高さなら左から右の順に並べる */

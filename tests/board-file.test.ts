@@ -158,6 +158,20 @@ describe('parseBoard の枠の並べ方（layout）', () => {
     ])
   })
 
+  it('flow が stacks なら columns（1 以上の整数）を読み、なければ読めない', () => {
+    expect(
+      layoutsOf([
+        { id: 'a', type: 'group', layout: { flow: 'stacks', columns: 2, stretch: true } },
+        { id: 'b', type: 'group', layout: { flow: 'stacks' } },
+        { id: 'c', type: 'group', layout: { flow: 'stacks', columns: 0 } }
+      ])
+    ).toEqual([
+      { flow: 'stacks', columns: 2, gap: 40, padding: 40, stretch: true },
+      undefined,
+      undefined
+    ])
+  })
+
   it('flow が free なら自由な置き方の値として読み、ほかの項目は見ない', () => {
     expect(
       layoutsOf([

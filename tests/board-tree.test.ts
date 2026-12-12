@@ -6,6 +6,7 @@ import {
   findLayoutProblems,
   flowOf,
   isTreeFrame,
+  stackColumnsOf,
   type TreeNode
 } from '../src/board/board-tree'
 
@@ -122,6 +123,45 @@ describe('flowOf', () => {
     ).toBe('free')
     // 縦に積まれているが、横にずれていて共通の範囲がない
     expect(flowOf([card('a', 0, 0), card('b', 400, 200)])).toBe('free')
+  })
+})
+
+describe('stackColumnsOf', () => {
+  const ids = (lists: readonly (readonly Card[])[]): string[][] =>
+    lists.map((list) => list.map((node) => node.id))
+
+  it('横の範囲が重なるものを同じ列にし、左の列から、列の中は上から下に並べる', () => {
+    const items = [card('d', 300, 0), card('c', 0, 300), card('a', 0, 0), card('b', 20, 150)]
+    expect(ids(stackColumnsOf(items, 2))).toEqual([['a', 'b', 'c'], ['d']])
+  })
+
+  it('重なりを左から順にたどる（ずれて重なるものも同じ列）', () => {
+    const items = [card('a', 0, 0), card('b', 200, 150), card('c', 400, 300), card('d', 700, 0)]
+    expect(ids(stackColumnsOf(items, 5))).toEqual([['a', 'b', 'c'], ['d']])
+  })
+
+  it('列が columns より多ければ、多い分を列の順に columns 本目の列の下に足す。少なければそのまま', () => {
+    const items = [card('a', 0, 0), card('b', 300, 0), card('c', 600, 0), card('d', 600, 150)]
+    expect(ids(stackColumnsOf(items, 2))).toEqual([['a'], ['b', 'c', 'd']])
+    expect(ids(stackColumnsOf(items, 5))).toEqual([['a'], ['b'], ['c', 'd']])
+  })
+})
+
+describe('buildTree：列ごとに積む', () => {
+  it('列ごとに積む枠の中身は、左の列から、列の中は上から下の順に並べる', () => {
+    const tree = buildTree(
+      board(
+        {
+          ...frame('s', 0, 0, 640, 460),
+          layout: { flow: 'stacks', columns: 2, gap: 40, padding: 40 }
+        },
+        card('d', 340, 40),
+        card('c', 40, 320),
+        card('b', 40, 180),
+        card('a', 40, 40)
+      )
+    )
+    expect(shape(tree.items)).toEqual([{ id: 's', flow: 'stacks', children: ['a', 'b', 'c', 'd'] }])
   })
 })
 

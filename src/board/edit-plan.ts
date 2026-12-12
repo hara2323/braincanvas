@@ -8,7 +8,7 @@ import { alignNodes } from './align-nodes'
 import { boxesOverlap, createId, sameJson, type BoardEdit, type Geometry } from './board-edit'
 import {
   DEFAULT_LAYOUT_SPACING,
-  gridColumns,
+  layoutColumns,
   type Board,
   type BoardNode,
   type Card,
@@ -476,7 +476,7 @@ class Planner {
       const columns =
         flow !== 'grid'
           ? undefined
-          : (op.columns ?? (current?.flow === 'grid' ? gridColumns(current) : undefined))
+          : (op.columns ?? (current?.flow === 'grid' ? layoutColumns(current) : undefined))
       if (flow === 'grid' && columns === undefined) {
         return `${describe(node)}を格子にするときは、列の数（columns）を書いてください`
       }

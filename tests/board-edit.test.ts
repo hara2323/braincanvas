@@ -262,6 +262,20 @@ describe('applyBoardEdits', () => {
     )
   })
 
+  it('列ごとに積むも flow の次に columns を書く', () => {
+    const source = JSON.stringify({ nodes: [{ id: 'g', type: 'group' }] })
+    const result = applyBoardEdits(source, [
+      {
+        type: 'set-frame-layout',
+        id: 'g',
+        layout: { gap: 40, padding: 40, flow: 'stacks', columns: 3 } as never
+      }
+    ])
+    expect(JSON.stringify(JSON.parse(result).nodes[0].layout)).toBe(
+      '{"flow":"stacks","columns":3,"gap":40,"padding":40}'
+    )
+  })
+
   it('枠の並べ方を書き換え、null なら項目を消す。枠でないノードには書かない', () => {
     const source = JSON.stringify({
       nodes: [

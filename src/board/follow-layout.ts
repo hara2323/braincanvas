@@ -13,7 +13,7 @@
 
 import type { BoardEdit, Geometry, SetFrameLayoutEdit, SetGeometryEdit } from './board-edit'
 import {
-  gridColumns,
+  layoutColumns,
   type Board,
   type BoardNode,
   type FlowFrameLayout,
@@ -147,7 +147,7 @@ function layoutForWidth(
   }
   if (columns === 1) return current.flow === 'column' ? current : { flow: 'column', ...spacing }
   if (current.flow === 'row' && columns >= count) return current
-  if (current.flow === 'grid' && gridColumns(current) === columns) return current
+  if (current.flow === 'grid' && layoutColumns(current) === columns) return current
   return { flow: 'grid', columns, ...spacing }
 }
 

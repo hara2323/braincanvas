@@ -1,9 +1,10 @@
 // 盤面の中身をテキストにする（`braincanvas outline`）。Claude が座標を計算せずに、枠の入れ子と中身・線を読むため。
 // 位置は出さない（入れ子と並びの順で表す）。カードは id と 1 行目、枠は名前と id と並びの向き
-// （並べ方の値のある枠は、値の向き・間隔・余白）を出す
+// （並べ方の値のある枠は、値の向き・間隔・余白）を出す。列ごとに積む枠の中身は、列ごとに見出しを付けて出す
 
 import {
-  gridColumns,
+  hasColumns,
+  layoutColumns,
   type Board,
   type BoardNode,
   type CanvasColor,
@@ -15,6 +16,7 @@ import {
   findFrame,
   findLayoutProblems,
   isTreeFrame,
+  stackColumnsOf,
   type Flow,
   type LayoutProblem,
   type TreeNode
@@ -46,6 +48,7 @@ const FLOW_NAMES: Record<Flow, string> = {
   column: '縦 1 列',
   row: '横 1 行',
   grid: '格子',
+  stacks: '列ごとに積む',
   free: '自由な置き方',
   empty: '空'
 }
@@ -185,6 +188,14 @@ function writeTreeNode(out: string[], item: TreeNode, depth: number, fullText: b
     out.push(
       `${indent}${frameName(item.node)} ${item.node.id}  ${arrangement}${color === '' ? '' : `・${color}`}`
     )
+    if (layout?.flow === 'stacks') {
+      stackColumnsInTree(item.children, layout.columns ?? 1).forEach((column, index) => {
+        const count = column.length === 0 ? '空' : String(column.length)
+        out.push(`${indent}${INDENT}${index + 1} 列目（${count}）`)
+        for (const child of column) writeTreeNode(out, child, depth + 2, fullText)
+      })
+      return
+    }
     for (const child of item.children) writeTreeNode(out, child, depth + 1, fullText)
     return
   }
@@ -199,6 +210,17 @@ function writeTreeNode(out: string[], item: TreeNode, depth: number, fullText: b
   for (const line of textLines) out.push(line === '' ? '' : indent + INDENT + line)
 }
 
+/** 列ごとに積む枠の中身を列に分ける（盤面の並べ直しと同じ分け方。足りない列は空の列として右に足す） */
+function stackColumnsInTree(children: readonly TreeNode[], columns: number): TreeNode[][] {
+  const byNode = new Map(children.map((child) => [child.node, child]))
+  const lists = stackColumnsOf(
+    children.map((child) => child.node),
+    columns
+  ).map((column) => column.map((node) => byNode.get(node)!))
+  while (lists.length < columns) lists.push([])
+  return lists
+}
+
 /** ノード 1 つを 1 行で：カードは id と 1 行目（ほかの行の数と色）、枠は名前と id */
 function describeNodeLine(node: BoardNode): string {
   if (node.type === 'group') {
@@ -209,16 +231,15 @@ function describeNodeLine(node: BoardNode): string {
   return `${node.id}  ${firstLine(node.text, FIRST_LINE_MAX)}${notes.length === 0 ? '' : `  （${notes.join('・')}）`}`
 }
 
-/** 並べ方の値を短く：向き（格子は列の数も）・間隔・余白（そろえる値があれば添える）。
+/** 並べ方の値を短く：向き（格子と列ごとに積むは列の数も）・間隔・余白（そろえる値があれば添える）。
  * 自由な置き方の値は、値のない枠と見分けられるようにする */
 export function describeLayout(layout: FrameLayout): string {
   if (layout.flow === 'free') return `${FLOW_NAMES.free}（値）`
-  const stretched = { column: '幅', row: '高さ', grid: '幅と高さ' }[layout.flow]
+  const stretched = { column: '幅', row: '高さ', grid: '幅と高さ', stacks: '幅' }[layout.flow]
   const stretch = layout.stretch === true ? `・中の枠の${stretched}をそろえる` : ''
-  const flow =
-    layout.flow === 'grid'
-      ? `${FLOW_NAMES.grid} ${gridColumns(layout)} 列`
-      : FLOW_NAMES[layout.flow]
+  const flow = hasColumns(layout.flow)
+    ? `${FLOW_NAMES[layout.flow]} ${layoutColumns(layout)} 列`
+    : FLOW_NAMES[layout.flow]
   return `${flow}・間隔 ${layout.gap}・余白 ${layout.padding}${stretch}`
 }
 

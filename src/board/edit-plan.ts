@@ -97,35 +97,18 @@ export function measureKey(text: string, width: number): string {
 }
 
 /** 操作を当てる前に高さを測っておくカード（新しいカード、文を変えるカード、幅を変えるカード）。同じものは 1 つにする。
- * 操作の並びの順に、カードの文と幅の変わり方をたどる（同じ並びで作ったカードは key で指す） */
+ * 新しいカードの幅は置く所で決まるので、仮の高さで操作を一度当ててみて、高さを聞かれた文と幅を集める
+ * （幅は高さで変わらない）。当てられない操作があれば、そこまでの分を返す（わけは本当に当てるときに出す） */
 export function measureRequests(board: Board, ops: readonly EditOp[]): MeasureRequest[] {
-  const cards = new Map<string, MeasureRequest>()
-  for (const node of board.nodes) {
-    if (node.type === 'text') cards.set(node.id, { text: node.text, width: node.width })
-  }
   const requests = new Map<string, MeasureRequest>()
-  const add = ({ text, width }: MeasureRequest): void => {
-    requests.set(measureKey(text, width), { text, width })
-  }
-  for (const op of ops) {
-    if (op.op === 'put') {
-      for (const item of op.items) {
-        if (typeof item === 'string') continue
-        const card = { text: item.text, width: NEW_CARD_WIDTH }
-        add(card)
-        if (item.key !== undefined) cards.set(item.key, card)
-      }
-    } else if (op.op === 'text') {
-      const card = cards.get(op.id)
-      if (card === undefined) continue
-      card.text = op.text
-      add(card)
-    } else if (op.op === 'resize' && op.width !== undefined) {
-      const card = cards.get(op.id)
-      if (card === undefined) continue
-      card.width = op.width
-      add(card)
+  const planner = new Planner(board, {
+    heightOf: (text, width) => {
+      requests.set(measureKey(text, width), { text, width })
+      return MIN_CARD_HEIGHT
     }
+  })
+  for (const op of ops) {
+    if (planner.apply(op) !== undefined) break
   }
   return [...requests.values()]
 }
@@ -260,12 +243,13 @@ class Planner {
     const position = this.arrange(container.id, op.position, moving)
     if (typeof position === 'string') return position
     this.layout.adopt(container.id)
+    const width = this.newCardWidth(container.id, position, moving)
     if (this.layout.flowOf(container.id) === 'free') {
-      return this.putFree(op.items, container.id, position)
+      return this.putFree(op.items, container.id, position, width)
     }
     let previous: string | undefined
     for (const item of op.items) {
-      const taken = this.take(item, container.id)
+      const taken = this.take(item, container.id, width)
       if (typeof taken === 'string') return taken
       const index =
         previous === undefined
@@ -282,11 +266,12 @@ class Planner {
   private putFree(
     items: readonly PutItem[],
     container: ContainerId,
-    position: Position
+    position: Position,
+    width: number
   ): string | undefined {
     const taken: Taken[] = []
     for (const item of items) {
-      const each = this.take(item, container)
+      const each = this.take(item, container, width)
       if (typeof each === 'string') return each
       taken.push(each)
     }
@@ -300,8 +285,54 @@ class Planner {
     return undefined
   }
 
-  /** 入れるものを用意する：今あるものなら入っている所から抜き、新しいカードなら作る（まだどこにも入れない） */
-  private take(item: PutItem, container: ContainerId): Taken | string {
+  /** 入れ物の position に作る新しいカードの幅。上・下（縦 1 列と列ごとに積むでは before・after も）に置く相手が
+   * カードなら、その幅。縦 1 列か列ごとに積むの列に入れるなら、その列のカード（入れるもの・移すものは除く）の幅が
+   * みな同じならその幅。ほかは NEW_CARD_WIDTH（表や幅のそろった列に足したカードだけが細くならないように。
+   * Claude は outline からカードの幅を知れないので、自分では合わせられない） */
+  private newCardWidth(
+    container: ContainerId,
+    position: Position,
+    moving: readonly string[]
+  ): number {
+    const flow = this.layout.flowOf(container)
+    const side = 'side' in position ? position.side : undefined
+    const found = 'side' in position ? this.resolveNode(position.ref) : undefined
+    const ref = typeof found === 'string' ? found : undefined
+    const vertical =
+      side === 'above' ||
+      side === 'below' ||
+      ((side === 'before' || side === 'after') && (flow === 'column' || flow === 'stacks'))
+    const refNode = ref === undefined ? undefined : this.layout.node(ref)
+    if (vertical && refNode?.type === 'text') return refNode.width
+
+    const sameWidth = (ids: readonly string[]): number => {
+      const widths = new Set<number>()
+      for (const id of ids) {
+        const node = this.layout.node(id)
+        if (node?.type === 'text' && !moving.includes(id)) widths.add(node.width)
+      }
+      return widths.size === 1 ? [...widths][0] : NEW_CARD_WIDTH
+    }
+    if (flow === 'column') return sameWidth(this.layout.children(container))
+    if (flow !== 'stacks' || container === undefined) return NEW_CARD_WIDTH
+    const filled = this.layout.stackColumns(container).filter((ids) => ids.length > 0)
+    const place = ref === undefined ? undefined : this.layout.stackPlace(ref)
+    const column =
+      side === undefined
+        ? 'at' in position && position.at === 'start'
+          ? 0
+          : filled.length - 1
+        : place === undefined
+          ? undefined
+          : place.column + (side === 'leftOf' ? -1 : side === 'rightOf' ? 1 : 0)
+    // 新しく作る列なら、くらべるカードがない
+    return column === undefined || filled[column] === undefined
+      ? NEW_CARD_WIDTH
+      : sameWidth(filled[column])
+  }
+
+  /** 入れるものを用意する：今あるものなら入っている所から抜き、新しいカードなら幅 width で作る（まだどこにも入れない） */
+  private take(item: PutItem, container: ContainerId, width: number): Taken | string {
     if (typeof item === 'string') {
       const found = this.resolveNode(item)
       if (typeof found === 'object') return found.error
@@ -318,7 +349,7 @@ class Planner {
       this.counts.moved++
       return { id: found }
     }
-    const measured = this.options.heightOf(item.text, NEW_CARD_WIDTH)
+    const measured = this.options.heightOf(item.text, width)
     if (measured === undefined) return `カードの高さを測れていません：${firstLine(item.text)}`
     const height = clampHeight(measured, MAX_CARD_HEIGHT)
     const keyError = this.checkKey(item.key)
@@ -330,7 +361,7 @@ class Planner {
       text: item.text,
       x: 0,
       y: 0,
-      width: NEW_CARD_WIDTH,
+      width,
       height,
       ...(item.color === undefined ? {} : { color: item.color })
     }

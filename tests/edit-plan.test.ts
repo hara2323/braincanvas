@@ -769,6 +769,15 @@ describe('measureRequests', () => {
     ])
   })
 
+  it('新しいカードは、置く所で決まる幅（上・下の相手のカードの幅など）で測る', () => {
+    const ops = readEditOps('{"op": "put", "items": [{"text": "## N"}], "below": "a"}')
+    if (!ops.ok) throw new Error(ops.error)
+    const wide: Card = { ...card('a', 0, 0), width: 340 }
+    expect(measureRequests({ nodes: [wide], edges: [] }, ops.ops)).toEqual([
+      { text: '## N', width: 340 }
+    ])
+  })
+
   it('幅を変えるカードは、それまでの操作で変えた文を、新しい幅で測る', () => {
     const ops = readEditOps(
       [
@@ -787,6 +796,63 @@ describe('measureRequests', () => {
       { text: '## N', width: 260 },
       { text: '## N', width: 300 }
     ])
+  })
+})
+
+describe('planEdits：新しいカードの幅', () => {
+  const sized = (node: Card, width: number): Card => ({ ...node, width })
+  const laid = (node: Frame, layout: FrameLayout): Frame => ({ ...node, layout })
+  const widthOf = (board: Board, id: string): number =>
+    board.nodes.find((each) => each.id === id)!.width
+  const put = (where: string, items = '[{"text": "## n"}]'): string =>
+    `{"op": "put", "items": ${items}, ${where}}`
+
+  it('自由な置き方の所で上・下に置くときは、相手のカードの幅にする。左・右と末尾は 260', () => {
+    // 表の形の枠：幅 340 と 240 のカードが 2 行
+    const table = (): BoardNode[] => [
+      frame('t', 0, 0, 740, 280, '表'),
+      sized(card('l1', 40, 40), 340),
+      sized(card('m1', 420, 40), 240),
+      sized(card('l2', 40, 160), 340),
+      sized(card('m2', 420, 160), 240)
+    ]
+    expect(widthOf(run(table(), put('"below": "l2"')).board, 'new1')).toBe(340)
+    expect(widthOf(run(table(), put('"above": "m1"')).board, 'new1')).toBe(240)
+    expect(widthOf(run(table(), put('"rightOf": "m2"')).board, 'new1')).toBe(260)
+    expect(widthOf(run(table(), put('"in": "表"')).board, 'new1')).toBe(260)
+  })
+
+  it('縦 1 列では、相手の上・下ならその幅、ほかは列のカードの幅がみな同じならその幅（違えば 260）', () => {
+    const column = (second: number): BoardNode[] => [
+      frame('c', 0, 0, 420, 280, '列'),
+      sized(card('a', 40, 40), 340),
+      sized(card('b', 40, 160), second)
+    ]
+    expect(widthOf(run(column(340), put('"in": "列"')).board, 'new1')).toBe(340)
+    expect(widthOf(run(column(300), put('"in": "列"')).board, 'new1')).toBe(260)
+    // 何個も入れるときは、みな同じ幅
+    const after = run(column(300), put('"after": "b"', '[{"text": "## n"}, {"text": "## m"}]'))
+    expect([widthOf(after.board, 'new1'), widthOf(after.board, 'new2')]).toEqual([300, 300])
+  })
+
+  it('列ごとに積むでは、入る列のカードの幅がみな同じならその幅。新しく作る列は 260', () => {
+    // 左の列に幅 340 の a・b、右の列に幅 300 の c
+    const stacked = (): BoardNode[] => [
+      laid(frame('s', 0, 0, 760, 400, '積む'), {
+        flow: 'stacks',
+        columns: 2,
+        gap: 40,
+        padding: 40
+      }),
+      sized(card('a', 40, 40), 340),
+      sized(card('b', 40, 160), 340),
+      sized(card('c', 420, 40), 300)
+    ]
+    expect(widthOf(run(stacked(), put('"rightOf": "a"')).board, 'new1')).toBe(300)
+    expect(widthOf(run(stacked(), put('"leftOf": "c"')).board, 'new1')).toBe(340)
+    expect(widthOf(run(stacked(), put('"rightOf": "c"')).board, 'new1')).toBe(260)
+    expect(widthOf(run(stacked(), put('"in": "積む", "at": "end"')).board, 'new1')).toBe(300)
+    expect(widthOf(run(stacked(), put('"in": "積む", "at": "start"')).board, 'new1')).toBe(340)
   })
 })
 

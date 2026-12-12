@@ -165,6 +165,32 @@ describe('formatOutline', () => {
     )
   })
 
+  it('並べ方の値のある枠は、値の向き・間隔・余白を出し（中身がなければ空と添える）、読めない値の枠は最後に出す', () => {
+    const nodes: BoardNode[] = [
+      { ...frame('r', 0, 0, 940, 180, '横'), layout: { flow: 'row', gap: 20, padding: 40 } },
+      card('a', 40, 40),
+      card('b', 320, 40),
+      { ...frame('e', 0, 300, 340, 120), layout: { flow: 'column', gap: 40, padding: 40 } },
+      frame('u', 600, 300, 340, 180, '読めない')
+    ]
+    expect(outline({ nodes, edges: [] }, { unreadLayouts: ['u'] })).toBe(
+      [
+        'カード 2・枠 3・線 0',
+        '枠「横」 r  横 1 行・間隔 20・余白 40',
+        '  a  ## a',
+        '  b  ## b',
+        '枠（名前なし） e  縦 1 列・間隔 40・余白 40・空',
+        '枠「読めない」 u  空',
+        '並べ方（layout）が読めない枠（値のない枠として扱う）1：枠「読めない」 u',
+        ''
+      ].join('\n')
+    )
+    // 枠を選んだときは、出す枠の中のものだけ
+    expect(outline({ nodes, edges: [] }, { frame: '横', unreadLayouts: ['u'] })).not.toContain(
+      '読めない枠'
+    )
+  })
+
   it('枠が見つからないときは、わけを返す', () => {
     expect(formatOutline(sample, { frame: '中' })).toEqual({
       ok: false,

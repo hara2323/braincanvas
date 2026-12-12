@@ -1,7 +1,8 @@
 // 盤面の中身をテキストにする（`braincanvas outline`）。Claude が座標を計算せずに、枠の入れ子と中身・線を読むため。
-// 位置は出さない（入れ子と並びの順で表す）。カードは id と 1 行目、枠は名前と id と並びの向きを出す
+// 位置は出さない（入れ子と並びの順で表す）。カードは id と 1 行目、枠は名前と id と並びの向き
+// （並べ方の値のある枠は、値の向き・間隔・余白）を出す
 
-import type { Board, BoardNode, CanvasColor, Line } from './board-model'
+import type { Board, BoardNode, CanvasColor, FrameLayout, Line } from './board-model'
 import {
   buildTree,
   findFrame,
@@ -23,6 +24,8 @@ export interface OutlineOptions {
   text?: boolean
   /** アプリが扱わない種類のノード（file・link など）の数。1 つ以上なら、数を出す */
   ignored?: number
+  /** 並べ方（`"layout"`）が読めない枠の id。出す枠の中にあれば、最後に出す */
+  unreadLayouts?: readonly string[]
 }
 
 export type OutlineResult = { ok: true; text: string } | { ok: false; error: string }
@@ -117,6 +120,16 @@ export function formatOutline(board: Board, options: OutlineOptions = {}): Outli
   if (!partial && (options.ignored ?? 0) > 0) {
     out.push(`アプリが扱わない種類のノード（file・link など）：${options.ignored}`)
   }
+  const unreadLayouts = (options.unreadLayouts ?? []).filter((id) => shown.has(id))
+  if (unreadLayouts.length > 0) {
+    const names = unreadLayouts.map((id) => {
+      const node = byId.get(id)
+      return node?.type === 'group' ? `${frameName(node)} ${id}` : id
+    })
+    out.push(
+      `並べ方（layout）が読めない枠（値のない枠として扱う）${unreadLayouts.length}：${names.join('、')}`
+    )
+  }
   if (problems.length > 0) {
     out.push(`点検：${problemCounts(problems)}`)
     for (const problem of problems) out.push(INDENT + describeProblem(problem))
@@ -156,8 +169,13 @@ function writeTreeNode(out: string[], item: TreeNode, depth: number, fullText: b
   const indent = INDENT.repeat(depth)
   if (isTreeFrame(item)) {
     const color = colorNote(item.node.color)
+    const { layout } = item.node
+    const arrangement =
+      layout === undefined
+        ? FLOW_NAMES[item.flow]
+        : `${describeLayout(layout)}${item.children.length === 0 ? '・空' : ''}`
     out.push(
-      `${indent}${frameName(item.node)} ${item.node.id}  ${FLOW_NAMES[item.flow]}${color === '' ? '' : `・${color}`}`
+      `${indent}${frameName(item.node)} ${item.node.id}  ${arrangement}${color === '' ? '' : `・${color}`}`
     )
     for (const child of item.children) writeTreeNode(out, child, depth + 1, fullText)
     return
@@ -183,7 +201,12 @@ function describeNodeLine(node: BoardNode): string {
   return `${node.id}  ${firstLine(node.text, FIRST_LINE_MAX)}${notes.length === 0 ? '' : `  （${notes.join('・')}）`}`
 }
 
-function frameName(frame: { label?: string }): string {
+/** 並べ方の値を短く：向き・間隔・余白 */
+export function describeLayout(layout: FrameLayout): string {
+  return `${FLOW_NAMES[layout.flow]}・間隔 ${layout.gap}・余白 ${layout.padding}`
+}
+
+export function frameName(frame: { label?: string }): string {
   return frame.label === undefined ? '枠（名前なし）' : `枠「${frame.label}」`
 }
 

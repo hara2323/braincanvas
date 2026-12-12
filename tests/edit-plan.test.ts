@@ -84,12 +84,12 @@ describe('planEdits', () => {
     expect(outline(board)).toBe(
       [
         'カード 5・枠 4・線 0',
-        '枠「点を置く」 put  縦 1 列',
-        '  枠「高い」 new1  縦 1 列',
+        '枠「点を置く」 put  縦 1 列・間隔 40・余白 40',
+        '  枠「高い」 new1  縦 1 列・間隔 40・余白 40',
         '    click  ## 人のクリック',
         '    new3  ## URDF  （ほか 1 行）',
         '    vlm  ## VLM の点指し',
-        '  枠「中」 new2  縦 1 列',
+        '  枠「中」 new2  縦 1 列・間隔 40・余白 40',
         '    new4  ## RTMPose',
         '枠「点を追う」 side  空',
         'below  ## 下のカード',
@@ -241,7 +241,8 @@ describe('planEdits', () => {
     )
     expect(board.nodes.map((node) => node.id)).toEqual(['new1', 'old', 'a'])
     expect(outline(board)).toContain(
-      '枠「まとめ」 new1  縦 1 列\n  枠「前からある」 old  縦 1 列\n    a  ## a'
+      // 作った枠には値があり、移しただけの枠（中身は変えていない）には値を付けない
+      '枠「まとめ」 new1  縦 1 列・間隔 40・余白 40\n  枠「前からある」 old  縦 1 列\n    a  ## a'
     )
     expect(findLayoutProblems(board)).toEqual([])
   })
@@ -335,7 +336,7 @@ describe('planEdits：相手を決めて置く', () => {
     expect(box(board, 'cmp')).toEqual([0, 0, 340, 200])
     expect(box(board, 'z')).toEqual([0, 300, 260, 80])
     expect(plan.counts.reflowed).toBe(0)
-    expect(outline(board).split('\n')[1]).toBe('枠「RQ」 new1  縦 1 列')
+    expect(outline(board).split('\n')[1]).toBe('枠「RQ」 new1  縦 1 列・間隔 40・余白 40')
     expect(findLayoutProblems(board)).toEqual([])
   })
 

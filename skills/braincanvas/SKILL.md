@@ -39,10 +39,10 @@ braincanvas outline <board file> [--frame <frame name or id>] [--text]
 ```
 
 - It prints the frames as a tree, each with its contents in reading order, then the lines. Positions are not shown. The output is in Japanese:
-  - Frame: `枠「<name>」 <id>  縦 1 列`. The last word is the frame's arrangement: 縦 1 列 (column), 横 1 行 (row), 自由な置き方 (free-form) or 空 (empty).
+  - Frame: `枠「<name>」 <id>  縦 1 列`. The last word is the frame's arrangement: 縦 1 列 (column), 横 1 行 (row), 自由な置き方 (free-form) or 空 (empty). A frame with layout values shows them instead: `縦 1 列・間隔 40・余白 40` (arrangement, gap, margin; `・空` if empty).
   - Card: `<id>  <first line>  （ほか 2 行・色 赤）`: its id, its first non-empty line, and in brackets the number of other lines (ほか N 行) and its color.
   - Line: `<id>  <from> → <to>  「<label>」`.
-  - At the end: nodes the app has not placed yet (まだ置かれていないノード), and 点検 (checks): cards that overlap (重なり) and nodes that stick out of a frame (はみ出し).
+  - At the end: nodes the app has not placed yet (まだ置かれていないノード), frames whose layout values cannot be read (並べ方（layout）が読めない枠), and 点検 (checks): cards that overlap (重なり) and nodes that stick out of a frame (はみ出し).
 - `--text` prints the full text of every card. `--frame` prints one frame and what is inside it.
 - Read the outline before you change anything, and take ids and first lines from it.
 
@@ -87,10 +87,11 @@ This makes a frame "Open questions" inside the frame "Design", puts a new card a
 You never give coordinates. The command keeps each frame's arrangement (the outline shows it). The top level of the board is always free-form, even when its frames happen to sit in a row or a column:
 
 - In a column, things stack top to bottom in the order you give; in a row, left to right. Empty frames and new frames are columns. In a column, `above` and `below` mean `before` and `after`; in a row, `leftOf` and `rightOf` do.
-- `leftOf` or `rightOf` in a column (`above` or `below` in a row) turns it into a row (a column) when `<ref>` is the only thing in it, and into a free-form frame otherwise. Tell the user when a frame changes like this.
+- `leftOf` or `rightOf` in a column (`above` or `below` in a row) turns it into a row (a column) when `<ref>` is the only thing in it, and into a free-form frame otherwise. Tell the user when a frame changes like this. In a frame with layout values, it is refused unless `<ref>` is the only thing in it.
+- **Layout values.** A frame can carry layout values (`"layout": {"flow": "column", "gap": 40, "padding": 40}` in the file): things are placed in order with the gap between them and the margin (padding) from the frame's edge, and the frame shrinks or grows to fit them exactly. Frames you create get column, gap 40, margin 40. When a batch changes what is inside a column or row frame without values (puts something in or out, deletes something in it, or changes the text of a card in it), that frame gets values matching its current look (gap and margin 20 or 40) and is laid out again, so its spacing becomes even. Frames whose contents you did not change keep their look. The output lists the frames that got values (並べ方の値を付けた枠); tell the user, and that ⌘Z in the app undoes it.
 - In a free-form frame and at the top level, what is there stays put, and a new or moved thing goes 40 away from its `<ref>`. If something sits between and leaves no room, the thing goes right after it, and `<ref>` and what lies beyond shift down or right. Inside a frame, nothing goes past the frame's margin. A frame placed above or left of something grows up or left as you fill it in the same batch, so the things below do not move.
 - Several items in one `put` keep the given order: top to bottom for `at`, `above` and `below`, left to right for `leftOf` and `rightOf`.
-- Only what comes after a change shifts, by the amount that grew or shrank, and frames grow and shrink to fit. Gaps and margins stay as they were.
+- In a frame without layout values (such as an outer frame of the one you changed), only what comes after a change shifts, by the amount that grew or shrank, and frames grow and shrink to fit. Gaps and margins stay as they were.
 - A new card is 260 wide, and its height is measured from its content as the app draws it.
 
 For example, to put a new frame above everything on the board, and to move an existing card to the right of a frame:
@@ -103,7 +104,7 @@ braincanvas edit <board file> <<'EOF'
 EOF
 ```
 
-The output says whether it wrote, how many things changed, the items it created (`<id>  <kind and name>  key: <key>`), the outline of each top-level frame you touched, and 点検: overlaps or nodes sticking out of a frame that this change created. Problems that existed before are only counted. If a new problem appears, look with `braincanvas shot` and tell the user.
+The output says whether it wrote, how many things changed, the items it created (`<id>  <kind and name>  key: <key>`), the frames that got or changed layout values, the outline of each top-level frame you touched, and 点検: overlaps or nodes sticking out of a frame that this change created. Problems that existed before are only counted. If a new problem appears, look with `braincanvas shot` and tell the user.
 
 Make one batch for one change the user asked for (for example, a frame with its cards and lines). After a large change, take a picture before you report.
 

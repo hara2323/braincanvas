@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { countUnreadNodes, parseBoard } from '../src/board/board-file'
+import { countUnreadNodes, findUnreadLayouts, parseBoard } from '../src/board/board-file'
 
 const fixture = (path: string): string =>
   readFileSync(new URL(`./fixtures/sample-repo/${path}`, import.meta.url), 'utf8')
@@ -124,6 +124,21 @@ describe('parseBoard の枠の並べ方（layout）', () => {
       JSON.stringify({ nodes: [{ id: 'f', type: 'text', text: 'F', layout: { flow: 'row' } }] })
     ).nodes[0]
     expect(card).not.toHaveProperty('layout')
+  })
+})
+
+describe('findUnreadLayouts', () => {
+  it('layout が読めない枠の id を、ファイルの並びの順に返す（layout のない枠とカードは入れない）', () => {
+    const source = JSON.stringify({
+      nodes: [
+        { id: 'a', type: 'group', layout: { flow: 'grid' } },
+        { id: 'b', type: 'group', layout: { flow: 'row' } },
+        { id: 'c', type: 'group' },
+        { id: 'd', type: 'text', text: 'D', layout: 'x' },
+        { id: 'e', type: 'group', layout: null }
+      ]
+    })
+    expect(findUnreadLayouts(source)).toEqual(['a', 'e'])
   })
 })
 

@@ -1,0 +1,286 @@
+import { describe, expect, it } from 'vitest'
+import type { Geometry } from '../src/board/board-edit'
+import type { Board, BoardNode, Card, Frame, FrameLayout } from '../src/board/board-model'
+import {
+  followAdd,
+  followDrop,
+  followRemove,
+  followResize,
+  type GeometryChanges
+} from '../src/board/follow-layout'
+
+const card = (id: string, x: number, y: number, height = 100, width = 260): Card => ({
+  id,
+  type: 'text',
+  text: id,
+  x,
+  y,
+  width,
+  height
+})
+const frame = (
+  id: string,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  layout?: FrameLayout
+): Frame => ({
+  id,
+  type: 'group',
+  x,
+  y,
+  width,
+  height,
+  ...(layout === undefined ? {} : { layout })
+})
+const board = (...nodes: BoardNode[]): Board => ({ nodes, edges: [] })
+const COLUMN: FrameLayout = { flow: 'column', gap: 40, padding: 40 }
+const ROW: FrameLayout = { flow: 'row', gap: 40, padding: 40 }
+
+/** 変わったノードの [x, y, width, height] */
+function boxes(changes: GeometryChanges | null): Record<string, number[]> {
+  if (changes === null) throw new Error('並べ直していない')
+  return Object.fromEntries(
+    [...changes].map(([id, box]: [string, Geometry]) => [id, [box.x, box.y, box.width, box.height]])
+  )
+}
+
+// 値のある縦 1 列の枠 V：カード a・b・c（高さ 100、間 40、余白 40）。枠の外にカード n（高さ 60）
+const column = (...more: BoardNode[]): Board =>
+  board(
+    frame('V', 0, 0, 340, 460, COLUMN),
+    card('a', 40, 40),
+    card('b', 40, 180),
+    card('c', 40, 320),
+    card('n', 500, 100, 60),
+    ...more
+  )
+
+// 値のある横 1 行の枠 R：カード a・b。外に値のない枠 F（中にカード x）
+const row = (): Board =>
+  board(
+    frame('R', 0, 0, 640, 180, ROW),
+    card('a', 40, 40),
+    card('b', 340, 40),
+    frame('F', 1000, 0, 340, 180),
+    card('x', 1040, 40)
+  )
+
+describe('followDrop：ドラッグを離したとき', () => {
+  it('値のある枠に落とすと、ポインタの位置の順で並びに入れ、後ろをずらして枠を伸ばす', () => {
+    const changes = followDrop(column(), new Map([['n', { x: 30, y: 140 }]]), { x: 150, y: 170 })
+    expect(boxes(changes)).toEqual({
+      n: [40, 180, 260, 60],
+      b: [40, 280, 260, 100],
+      c: [40, 420, 260, 100],
+      V: [0, 0, 340, 560]
+    })
+  })
+
+  it('ポインタが中のカードの上でも、その枠に入れる', () => {
+    const changes = followDrop(column(), new Map([['n', { x: 30, y: 170 }]]), { x: 150, y: 200 })
+    expect(boxes(changes).n).toEqual([40, 180, 260, 60])
+  })
+
+  it('同じ枠の中で動かすと並べ替える（枠の大きさは変わらない）', () => {
+    const changes = followDrop(column(), new Map([['c', { x: 40, y: -20 }]]), { x: 150, y: 20 })
+    expect(boxes(changes)).toEqual({
+      c: [40, 40, 260, 100],
+      a: [40, 180, 260, 100],
+      b: [40, 320, 260, 100]
+    })
+  })
+
+  it('同じ順の所に落とすと元の位置に戻る（変わるものはない）', () => {
+    const changes = followDrop(column(), new Map([['b', { x: 60, y: 150 }]]), { x: 150, y: 200 })
+    expect(boxes(changes)).toEqual({})
+  })
+
+  it('値のある枠の外へ出すと、落とした位置に置き、抜けた枠を詰めて縮める', () => {
+    const changes = followDrop(column(), new Map([['a', { x: 600, y: 0 }]]), { x: 700, y: 50 })
+    expect(boxes(changes)).toEqual({
+      a: [600, 0, 260, 100],
+      b: [40, 40, 260, 100],
+      c: [40, 180, 260, 100],
+      V: [0, 0, 340, 320]
+    })
+  })
+
+  it('値のある枠から値のない枠へ出すと、落とした位置のまま（値のない枠の大きさは変えない）', () => {
+    const changes = followDrop(
+      column(frame('G', 600, 0, 400, 400)),
+      new Map([['a', { x: 640, y: 40 }]]),
+      { x: 700, y: 90 }
+    )
+    const moved = boxes(changes)
+    expect(moved.a).toEqual([640, 40, 260, 100])
+    expect(moved.G).toBeUndefined()
+    expect(moved.V).toEqual([0, 0, 340, 320])
+  })
+
+  it('値のある枠に関わらない動きには何もしない', () => {
+    expect(followDrop(column(), new Map([['n', { x: 800, y: 0 }]]), { x: 900, y: 30 })).toBeNull()
+  })
+
+  it('枠を入れると、中身も一緒に動く', () => {
+    const changes = followDrop(
+      row(),
+      new Map([
+        ['F', { x: 300, y: 0 }],
+        ['x', { x: 340, y: 40 }]
+      ]),
+      { x: 330, y: 90 }
+    )
+    expect(boxes(changes)).toEqual({
+      F: [340, 40, 340, 180],
+      x: [380, 80, 260, 100],
+      b: [720, 40, 260, 100],
+      R: [0, 0, 1020, 260]
+    })
+  })
+
+  it('いくつも落とすと、落とした位置の順に並べて入れる', () => {
+    const changes = followDrop(
+      column(card('m', 500, 300, 60)),
+      new Map([
+        ['m', { x: 40, y: 100 }],
+        ['n', { x: 40, y: 300 }]
+      ]),
+      { x: 150, y: 170 }
+    )
+    const moved = boxes(changes)
+    expect(moved.m[1]).toBe(180)
+    expect(moved.n[1]).toBe(280)
+    expect(moved.b[1]).toBe(380)
+  })
+
+  it('入れ子の値のある枠では一番内側の枠に入れ、外側の枠も並べ直す', () => {
+    const nested = board(
+      frame('W', 0, 0, 420, 400, COLUMN),
+      frame('V', 40, 40, 340, 180, COLUMN),
+      card('a', 80, 80),
+      card('w', 40, 260),
+      card('n', 1000, 0, 60)
+    )
+    const changes = followDrop(nested, new Map([['n', { x: 100, y: 50 }]]), { x: 200, y: 60 })
+    expect(boxes(changes)).toEqual({
+      n: [80, 80, 260, 60],
+      a: [80, 180, 260, 100],
+      V: [40, 40, 340, 280],
+      w: [40, 360, 260, 100],
+      W: [0, 0, 420, 500]
+    })
+  })
+
+  it('そろえる値（stretch）の枠の中のレーンに入れると、ほかのレーンの高さもそろう', () => {
+    const lanes = board(
+      frame('K', 0, 0, 800, 260, { ...ROW, stretch: true }),
+      frame('L1', 40, 40, 340, 180, COLUMN),
+      card('p', 80, 80),
+      frame('L2', 420, 40, 340, 180, COLUMN),
+      card('q', 460, 80),
+      card('n', 1000, 0, 60)
+    )
+    const moved = boxes(followDrop(lanes, new Map([['n', { x: 80, y: 200 }]]), { x: 200, y: 200 }))
+    expect(moved.n).toEqual([80, 220, 260, 60])
+    expect(moved.L1[3]).toBe(280)
+    expect(moved.L2[3]).toBe(280)
+    expect(moved.K[3]).toBe(360)
+  })
+})
+
+describe('followResize：大きさを変え終えたとき', () => {
+  it('値のある枠の中のカードを高くすると、後ろをずらし、枠を伸ばす', () => {
+    const changes = followResize(column(), 'b', { width: 260, height: 200 })
+    expect(boxes(changes)).toEqual({
+      b: [40, 180, 260, 200],
+      c: [40, 420, 260, 100],
+      V: [0, 0, 340, 560]
+    })
+  })
+
+  it('広げると、枠の幅も合わせる', () => {
+    expect(boxes(followResize(column(), 'a', { width: 400, height: 100 })).V).toEqual([
+      0, 0, 480, 460
+    ])
+  })
+
+  it('値のある枠に入っていないものには何もしない', () => {
+    expect(followResize(column(), 'n', { width: 400, height: 60 })).toBeNull()
+  })
+})
+
+describe('followAdd：足したとき', () => {
+  it('値のある枠の中に足すと、その位置の順で並びに入れる', () => {
+    const changes = followAdd(column(), [card('N', 20, 100, 140)], { x: 150, y: 170 })
+    expect(boxes(changes)).toEqual({
+      N: [40, 180, 260, 140],
+      b: [40, 360, 260, 100],
+      c: [40, 500, 260, 100],
+      V: [0, 0, 340, 640]
+    })
+  })
+
+  it('値のある枠の外に足したときは何もしない', () => {
+    expect(followAdd(column(), [card('N', 800, 800)], { x: 900, y: 900 })).toBeNull()
+  })
+
+  it('貼った枠は、中身ごと並びに入れる', () => {
+    const changes = followAdd(row(), [frame('P', 160, 0, 340, 180), card('pc', 200, 40)], {
+      x: 330,
+      y: 90
+    })
+    const moved = boxes(changes)
+    expect(moved.P).toEqual([340, 40, 340, 180])
+    expect(moved.pc).toEqual([380, 80, 260, 100])
+    expect(moved.b).toEqual([720, 40, 260, 100])
+  })
+
+  it('貼った大きな枠が今あるものに重なっても、今あるものを中身にしない', () => {
+    const changes = followAdd(column(), [frame('Q', -200, -200, 800, 800)], { x: 150, y: 170 })
+    const moved = boxes(changes)
+    expect(moved.a).toBeUndefined()
+    expect(moved.Q).toEqual([40, 180, 800, 800])
+    expect(moved.b[1]).toBe(1020)
+    expect(moved.V).toEqual([0, 0, 880, 1300])
+  })
+})
+
+describe('followRemove：消したとき', () => {
+  it('値のある枠の中のものを消すと詰めて、枠を縮める', () => {
+    expect(boxes(followRemove(column(), ['b']))).toEqual({
+      c: [40, 180, 260, 100],
+      V: [0, 0, 340, 320]
+    })
+  })
+
+  it('値のある枠に入っていないものを消したときは何もしない', () => {
+    expect(followRemove(column(), ['n'])).toBeNull()
+  })
+
+  // 値のある枠 V2：カード a、値のない枠 G（中にカード g）、カード c
+  const withInnerFrame = (): Board =>
+    board(
+      frame('V2', 0, 0, 420, 540, COLUMN),
+      card('a', 40, 40),
+      frame('G', 40, 180, 340, 180),
+      card('g', 80, 220),
+      card('c', 40, 400)
+    )
+
+  it('中の枠を消すと、中身を枠のあった所に入れて並べ直す', () => {
+    expect(boxes(followRemove(withInnerFrame(), ['G']))).toEqual({
+      g: [40, 180, 260, 100],
+      c: [40, 320, 260, 100],
+      V2: [0, 0, 340, 460]
+    })
+  })
+
+  it('枠と中身を一緒に消すと、両方を抜いて詰める', () => {
+    expect(boxes(followRemove(withInnerFrame(), ['G', 'g']))).toEqual({
+      c: [40, 180, 260, 100],
+      V2: [0, 0, 340, 320]
+    })
+  })
+})

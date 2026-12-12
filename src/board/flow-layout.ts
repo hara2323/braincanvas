@@ -532,6 +532,15 @@ export class FlowLayout {
     this.fit(container)
   }
 
+  /** id を入れ物から抜く（ノードは残す）。ほかのものは動かさず、入れ物の大きさも変えない
+   * （人がアプリで動かしたものを、値のない入れ物から抜くとき。アプリは値のない入れ物を詰めないため） */
+  release(id: string): void {
+    const list = this.listOf(this.parents.get(id))
+    const index = list.indexOf(id)
+    if (index >= 0) list.splice(index, 1)
+    this.parents.delete(id)
+  }
+
   /** id の大きさが before から変わったので、入れ物の中の後ろのものをずらし、入れ物の大きさを合わせる */
   private childResized(id: string, before: Geometry): void {
     const container = this.parents.get(id)

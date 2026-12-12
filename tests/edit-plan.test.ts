@@ -585,6 +585,124 @@ describe('planEdits：並べ方の値', () => {
   })
 })
 
+describe('planEdits：layout（並べ方の値を変える）', () => {
+  const laid = (node: Frame, layout: FrameLayout): Frame => ({ ...node, layout })
+  const box = (board: Board, id: string): number[] => {
+    const node = board.nodes.find((each) => each.id === id)!
+    return [node.x, node.y, node.width, node.height]
+  }
+  const layoutOf = (board: Board, id: string): FrameLayout | undefined => {
+    const node = board.nodes.find((each) => each.id === id)
+    return node?.type === 'group' ? node.layout : undefined
+  }
+
+  it('値のない横 1 行の枠に stretch だけ書くと、今の並びに合う値を付け、中の枠の高さをそろえて並べ直す', () => {
+    // レーン A は上がずれ、高さがばらばら
+    const nodes = [
+      frame('r', 0, 0, 1100, 400, '中身'),
+      frame('A', 40, 60, 300, 300, 'A'),
+      frame('B', 380, 40, 300, 200, 'B'),
+      frame('C', 720, 40, 300, 250, 'C')
+    ]
+    const { board, plan } = run(nodes, '{"op": "layout", "id": "中身", "stretch": true}')
+    expect(layoutOf(board, 'r')).toEqual({ flow: 'row', gap: 40, padding: 40, stretch: true })
+    expect(['A', 'B', 'C'].map((id) => box(board, id))).toEqual([
+      [40, 40, 300, 300],
+      [380, 40, 300, 300],
+      [720, 40, 300, 300]
+    ])
+    expect(box(board, 'r')).toEqual([0, 0, 1060, 380])
+    expect(plan.touched).toEqual(new Set(['r']))
+  })
+
+  it('値のある枠では、書かなかった項目は今の値のまま。値を変えずに書けば、崩れた中を値どおりに並べ直す', () => {
+    const column: FrameLayout = { flow: 'column', gap: 20, padding: 20 }
+    // b は人が右下へずらした
+    const nodes = [
+      laid(frame('f', 0, 0, 400, 400, 'F'), column),
+      card('a', 20, 20),
+      card('b', 60, 200)
+    ]
+    const same = run(nodes, '{"op": "layout", "id": "F"}')
+    expect(layoutOf(same.board, 'f')).toEqual(column)
+    expect(box(same.board, 'b')).toEqual([20, 120, 260, 80])
+    expect(box(same.board, 'f')).toEqual([0, 0, 300, 220])
+    const turned = run(nodes, '{"op": "layout", "id": "F", "flow": "row"}')
+    expect(layoutOf(turned.board, 'f')).toEqual({ ...column, flow: 'row' })
+    expect(box(turned.board, 'b')).toEqual([300, 20, 260, 80])
+  })
+
+  it('自由な置き方の枠は flow を書けば読む順に並べる。書かなければ止める。カードには書けない', () => {
+    // 縦にも横にも範囲が重なるので、自由な置き方
+    const nodes = [frame('s', 0, 0, 700, 400, '自由'), card('a', 300, 40), card('b', 60, 100)]
+    expect(failure(nodes, '{"op": "layout", "id": "自由"}')).toBe(
+      '1 番目の操作（layout）：枠「自由」（s）は自由な置き方なので、flow（"column" か "row"）を書いてください'
+    )
+    expect(failure(nodes, '{"op": "layout", "id": "a", "flow": "row"}')).toBe(
+      '1 番目の操作（layout）：カード a（## a）は枠ではありません'
+    )
+    const { board } = run(nodes, '{"op": "layout", "id": "自由", "flow": "column"}')
+    expect(layoutOf(board, 's')).toEqual({ flow: 'column', gap: 40, padding: 40 })
+    expect([box(board, 'a'), box(board, 'b')]).toEqual([
+      [40, 40, 260, 80],
+      [40, 160, 260, 80]
+    ])
+  })
+
+  it('flow を free にすると今あるものを動かさず、後から入れても値を付けない', () => {
+    const nodes = [
+      laid(frame('f', 0, 0, 340, 280, 'F'), { flow: 'column', gap: 40, padding: 40 }),
+      card('a', 40, 40),
+      card('b', 40, 160)
+    ]
+    const { board } = run(
+      nodes,
+      [
+        '{"op": "layout", "id": "F", "flow": "free"}',
+        '{"op": "put", "in": "F", "items": [{"text": "## n"}], "rightOf": "a"}'
+      ].join('\n')
+    )
+    expect(layoutOf(board, 'f')).toEqual({ flow: 'free' })
+    expect([box(board, 'a'), box(board, 'b')]).toEqual([
+      [40, 40, 260, 80],
+      [40, 160, 260, 80]
+    ])
+    expect(box(board, 'new1')).toEqual([340, 40, 260, 60])
+  })
+
+  it('stretch を外すと、値のある中の枠を中身にぴったりの高さに戻す', () => {
+    const column: FrameLayout = { flow: 'column', gap: 40, padding: 40 }
+    const nodes = [
+      laid(frame('r', 0, 0, 800, 360, 'R'), { flow: 'row', gap: 40, padding: 40, stretch: true }),
+      laid(frame('A', 40, 40, 340, 280, 'A'), column),
+      card('a1', 80, 80),
+      laid(frame('B', 420, 40, 340, 280, 'B'), column),
+      card('b1', 460, 80),
+      card('b2', 460, 200)
+    ]
+    const { board } = run(nodes, '{"op": "layout", "id": "R", "stretch": false}')
+    expect(layoutOf(board, 'r')).toEqual({ flow: 'row', gap: 40, padding: 40 })
+    expect(box(board, 'A')).toEqual([40, 40, 340, 160])
+    expect(box(board, 'B')).toEqual([420, 40, 340, 280])
+    expect(box(board, 'r')).toEqual([0, 0, 800, 360])
+  })
+
+  it('中の枠の値を変えると、入っている値のない枠にも今の並びに合う値を付ける', () => {
+    const nodes = [
+      frame('o', 0, 0, 420, 600, '外'),
+      frame('f', 40, 40, 340, 300, '中'),
+      card('a', 80, 80),
+      card('b', 80, 200),
+      card('z', 40, 380)
+    ]
+    const { board } = run(nodes, '{"op": "layout", "id": "中", "gap": 20}')
+    expect(layoutOf(board, 'f')).toEqual({ flow: 'column', gap: 20, padding: 40 })
+    expect(layoutOf(board, 'o')).toEqual({ flow: 'column', gap: 40, padding: 40 })
+    expect(box(board, 'f')).toEqual([40, 40, 340, 260])
+    expect(box(board, 'z')).toEqual([40, 340, 260, 80])
+  })
+})
+
 describe('measureRequests', () => {
   it('新しいカードは新しいカードの幅で、文を変えるカードはそのカードの幅で測る。同じものは 1 つ', () => {
     const ops = readEditOps(

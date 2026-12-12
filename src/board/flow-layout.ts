@@ -154,20 +154,44 @@ export class FlowLayout {
    * 盤面の一番上、自由な置き方の枠、もう値のある枠（自由な置き方の値も）には何もしない。値を付けたら true */
   adopt(container: ContainerId): boolean {
     if (container === undefined || this.layoutOf(container) !== undefined) return false
-    const frame = this.nodes.get(container)
     const flow = this.flowOf(container)
-    if (frame?.type !== 'group' || flow === 'free' || flow === 'empty') return false
+    if (this.nodes.get(container)?.type !== 'group' || flow === 'free' || flow === 'empty') {
+      return false
+    }
+    this.setLayout(container, { flow, ...this.inferredSpacing(container) })
+    return true
+  }
+
+  /** 枠の今の並びに合う間隔と余白（adopt で付ける値）。間隔は今の並びの向きの間隔の真ん中の値、余白は今の左の余白を見て、
+   * TIGHT_BELOW より狭ければ TIGHT_SPACING、そうでなければ DEFAULT_LAYOUT_SPACING にする。
+   * 測れなければ（自由な置き方の間隔、中身のない枠）DEFAULT_LAYOUT_SPACING */
+  inferredSpacing(frameId: string): { gap: number; padding: number } {
+    const frame = this.nodes.get(frameId)!
+    const flow = this.flowOf(frameId)
+    const boxes = this.children(frameId).map((id) => this.box(id))
     const axis: Axis = flow === 'row' ? 'x' : 'y'
-    const boxes = this.children(container).map((id) => this.box(id))
-    const gaps = boxes.slice(1).map((box, index) => box[axis] - end(boxes[index], axis))
+    const gaps =
+      flow === 'free' ? [] : boxes.slice(1).map((box, index) => box[axis] - end(boxes[index], axis))
     const snap = (value: number | undefined): number =>
       value !== undefined && value < TIGHT_BELOW ? TIGHT_SPACING : DEFAULT_LAYOUT_SPACING
-    this.setLayout(container, {
-      flow,
+    return {
       gap: snap(median(gaps)),
       padding: snap(boxes.length === 0 ? undefined : Math.min(...boxes.map((b) => b.x)) - frame.x)
-    })
-    return true
+    }
+  }
+
+  /** 枠の並べ方の値を layout にし、並べる値なら、すぐ値どおりに並べ直す（値が同じでも並べ直す）。
+   * 自由な置き方の値なら、今あるものは動かさない。そろえる値を外したら、値のある中の枠を中身にぴったりの大きさに戻す */
+  applyLayout(frameId: string, layout: FrameLayout): void {
+    const before = this.flowLayoutOf(frameId)
+    this.rememberChain(this.parents.get(frameId))
+    this.setLayout(frameId, layout)
+    this.flows.set(frameId, layout.flow)
+    if (!isFlowLayout(layout)) return
+    if (before?.stretch === true && layout.stretch !== true) {
+      for (const id of this.children(frameId)) this.refit(id)
+    }
+    this.reflow(frameId)
   }
 
   /** 枠の並べ方の値を書く（ノードの写しの値を差し替える。読んだ盤面の値は変えない） */
@@ -573,6 +597,19 @@ export class FlowLayout {
     const frame = this.nodes.get(frameId)
     const layout = this.flowLayoutOf(frameId)
     if (frame === undefined || layout === undefined) return
+    this.arrangeContents(frameId, layout)
+    const { width, height } = this.fittedSize(frameId, layout)
+    if (width === frame.width && height === frame.height) return
+    const before = boxOf(frame)
+    frame.width = width
+    frame.height = height
+    this.childResized(frameId, before)
+  }
+
+  /** 並べる値のある枠の中身を、値どおりの位置に置く（そろえる値があれば、先に中の枠の大きさをそろえる）。
+   * この枠の大きさは変えず、外へも伝えない */
+  private arrangeContents(frameId: string, layout: FlowFrameLayout): void {
+    const frame = this.nodes.get(frameId)!
     const list = this.children(frameId)
     if (layout.stretch === true) {
       this.stretchFrames(list, layout.flow === 'row' ? 'height' : 'width')
@@ -588,12 +625,16 @@ export class FlowLayout {
       this.shift(id, target.x - box.x, target.y - box.y)
       cursor += size(box, axis)
     }
-    const { width, height } = this.fittedSize(frameId, layout)
-    if (width === frame.width && height === frame.height) return
-    const before = boxOf(frame)
-    frame.width = width
-    frame.height = height
-    this.childResized(frameId, before)
+  }
+
+  /** 並べる値のある枠なら、中身を値どおりに並べ、枠を中身にぴったりの大きさにする（左上は動かさず、外へは伝えない）。
+   * ほかのものには何もしない */
+  private refit(id: string): void {
+    const node = this.nodes.get(id)
+    const layout = this.flowLayoutOf(id)
+    if (node === undefined || layout === undefined) return
+    this.arrangeContents(id, layout)
+    Object.assign(node, this.fittedSize(id, layout))
   }
 
   /** 並べる値のある枠を、中身にぴったり合わせた大きさ。中身の今の大きさから決める（中身の位置には頼らない）。
@@ -640,17 +681,13 @@ export class FlowLayout {
   }
 
   /** 並びの中の枠の dimension（高さか幅）を、中身（カードも数える）で一番大きいものにそろえる（左上は動かさない）。
-   * そろえる前の大きさは、並べる値のある枠なら中身にぴったりの大きさ、それ以外は今の大きさとする
-   * （値のない枠は、人が決めた大きさと、そろえて伸びた大きさを見分けられないので、一度伸びたら縮まない） */
+   * 並べる値のある枠は、先に中身を値どおりに並べて中身にぴったりの大きさにしてから比べる
+   * （並べずに縮めると、人が動かした中身が枠からはみ出し、別の枠の中身と読まれるため）。
+   * 値のない枠は今の大きさで比べる（人が決めた大きさと、そろえて伸びた大きさを見分けられないので、一度伸びたら縮まない） */
   private stretchFrames(list: readonly string[], dimension: 'width' | 'height'): void {
     if (list.length === 0) return
-    const natural = (id: string): number => {
-      const layout = this.flowLayoutOf(id)
-      return layout === undefined
-        ? this.nodes.get(id)![dimension]
-        : this.fittedSize(id, layout)[dimension]
-    }
-    const target = Math.max(...list.map(natural))
+    for (const id of list) this.refit(id)
+    const target = Math.max(...list.map((id) => this.nodes.get(id)![dimension]))
     for (const id of list) {
       const node = this.nodes.get(id)!
       if (node.type === 'group') node[dimension] = target

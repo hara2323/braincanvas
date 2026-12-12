@@ -173,6 +173,8 @@ class Planner {
         return this.setColor(op)
       case 'rename':
         return this.rename(op)
+      case 'layout':
+        return this.setLayout(op)
       case 'line':
         return this.addLine(op)
     }
@@ -424,6 +426,37 @@ class Planner {
     })
     this.touch(found)
     this.counts.renames++
+    return undefined
+  }
+
+  /** 枠の並べ方の値を変え、すぐ値どおりに並べ直す。書かなかった項目は、並べる値のある枠なら今の値、
+   * ない枠なら adopt で付く値（今の向き・間隔・余白から決める）にする。自由な置き方の値なら、今あるものを動かさない */
+  private setLayout(op: Extract<EditOp, { op: 'layout' }>): string | undefined {
+    const found = this.resolveNode(op.id)
+    if (typeof found === 'object') return found.error
+    const node = this.layout.node(found)!
+    if (node.type !== 'group') return `${describe(node)}は枠ではありません`
+    if (op.flow === 'free') {
+      this.layout.applyLayout(found, { flow: 'free' })
+    } else {
+      const current = this.layout.flowLayoutOf(found)
+      const flow = op.flow ?? current?.flow ?? this.layout.flowOf(found)
+      if (flow === 'free' || flow === 'empty') {
+        return `${describe(node)}は自由な置き方なので、flow（"column" か "row"）を書いてください`
+      }
+      // 枠の大きさが変わると、入っている枠の中身が変わる。文を変えたときと同じく、今の並びから値を付けておく
+      this.layout.adopt(this.layout.parentOf(found))
+      const spacing = current ?? this.layout.inferredSpacing(found)
+      const stretch = op.stretch ?? current?.stretch === true
+      this.layout.applyLayout(found, {
+        flow,
+        gap: op.gap ?? spacing.gap,
+        padding: op.padding ?? spacing.padding,
+        ...(stretch ? { stretch: true } : {})
+      })
+    }
+    this.direct.add(found)
+    this.touch(found)
     return undefined
   }
 

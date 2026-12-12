@@ -25,6 +25,9 @@ export type PutItem = string | NewCardSpec
 /** 線の矢印の付き方。to は終わりの端だけ（既定）、from は始まりの端だけ、both は両端、none はなし */
 export type LineArrow = 'to' | 'from' | 'both' | 'none'
 
+/** 枠の並べ方の向き。column は縦 1 列、row は横 1 行、free は自由な置き方（人の置き方を守る） */
+export type LayoutOpFlow = 'column' | 'row' | 'free'
+
 export type EditOp =
   | {
       op: 'frame'
@@ -39,6 +42,14 @@ export type EditOp =
   | { op: 'text'; id: string; was: string; text: string }
   | { op: 'color'; id: string; color: CanvasColor | null }
   | { op: 'rename'; id: string; label: string }
+  | {
+      op: 'layout'
+      id: string
+      flow?: LayoutOpFlow
+      gap?: number
+      padding?: number
+      stretch?: boolean
+    }
   | {
       op: 'line'
       from: string
@@ -61,10 +72,13 @@ export const OP_FIELDS: Record<EditOp['op'], readonly string[]> = {
   text: ['id', 'was', 'text'],
   color: ['id', 'color'],
   rename: ['id', 'label'],
-  line: ['from', 'to', 'label', 'color', 'arrow', 'key']
+  line: ['from', 'to', 'label', 'color', 'arrow', 'key'],
+  layout: ['id', 'flow', 'gap', 'padding', 'stretch']
 }
 
 export const ARROWS: readonly string[] = ['to', 'from', 'both', 'none'] satisfies LineArrow[]
+
+export const LAYOUT_FLOWS: readonly string[] = ['column', 'row', 'free'] satisfies LayoutOpFlow[]
 
 /** 操作の並びを読む */
 export function readEditOps(source: string): ReadOpsResult {
@@ -167,6 +181,25 @@ function buildOp(name: EditOp['op'], read: FieldReader): EditOp {
         id: read.name('id', true) ?? '',
         label: read.text('label', true) ?? ''
       }
+    case 'layout': {
+      const flow = read.oneOf<LayoutOpFlow>('flow', LAYOUT_FLOWS)
+      const gap = read.spacing('gap')
+      const padding = read.spacing('padding')
+      const stretch = read.optionalFlag('stretch')
+      if (flow === 'free' && [gap, padding, stretch].some((value) => value !== undefined)) {
+        read.fail(
+          'flow が "free" のときは gap・padding・stretch を書けません（自由な置き方は並べ直さないため）'
+        )
+      }
+      return {
+        op: 'layout',
+        id: read.name('id', true) ?? '',
+        ...optional('flow', flow),
+        ...optional('gap', gap),
+        ...optional('padding', padding),
+        ...optional('stretch', stretch)
+      }
+    }
     case 'line':
       return {
         op: 'line',
@@ -186,7 +219,7 @@ class FieldReader {
 
   constructor(private readonly value: JsonObject) {}
 
-  private fail(message: string): undefined {
+  fail(message: string): undefined {
     this.error ??= message
     return undefined
   }
@@ -230,6 +263,36 @@ class FieldReader {
       this.fail(`${key} は true か false にしてください`)
       return false
     }
+    return value
+  }
+
+  /** values のどれかの文字（省けば undefined） */
+  oneOf<T extends string>(key: string, values: readonly string[]): T | undefined {
+    const value = this.value[key]
+    if (value === undefined) return undefined
+    if (typeof value !== 'string' || !values.includes(value)) {
+      return this.fail(
+        `${key} は ${values.map((each) => `"${each}"`).join('・')} のどれかにしてください`
+      )
+    }
+    return value as T
+  }
+
+  /** 0 以上の数（整数に丸める。省けば undefined） */
+  spacing(key: string): number | undefined {
+    const value = this.value[key]
+    if (value === undefined) return undefined
+    if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+      return this.fail(`${key} は 0 以上の数にしてください`)
+    }
+    return Math.round(value)
+  }
+
+  /** true か false（省けば undefined） */
+  optionalFlag(key: string): boolean | undefined {
+    const value = this.value[key]
+    if (value === undefined) return undefined
+    if (typeof value !== 'boolean') return this.fail(`${key} は true か false にしてください`)
     return value
   }
 

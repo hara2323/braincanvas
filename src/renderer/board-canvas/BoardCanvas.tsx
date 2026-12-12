@@ -19,9 +19,11 @@ import { createId, insertInStack, type BoardEdit, type Geometry } from '../../bo
 import { parseBoard } from '../../board/board-file'
 import type { Board, CanvasColor, Line, LineEnd } from '../../board/board-model'
 import {
+  followAdd,
   followDrop,
   followResize,
   geometryEdits,
+  withFollowedGeometry,
   type GeometryChanges
 } from '../../board/follow-layout'
 import BottomBar, { type BarSelection } from './BottomBar'
@@ -228,6 +230,9 @@ function BoardView({
   const [editingFrameId, setEditingFrameId] = useState<string | null>(null)
   // 足したばかりで、まだ書き終えていないカード。空のまま書き終えたら消す
   const justAddedId = useRef<string | null>(null)
+  // 値のある枠に足して並べ直したカードの、並べ直しで動いたノードの足す前の位置と大きさ。
+  // 空のまま書き終えて消すときに、並べ直した分も戻す
+  const addedRestore = useRef(new Map<string, GeometryChanges>())
   const { screenToFlowPosition, deleteElements, getNodes, getViewport } = useReactFlow<
     BoardFlowNode,
     LineFlowEdge
@@ -361,20 +366,39 @@ function BoardView({
   )
 
   // 足したノードと線を画面に出して、足したものだけを選び、自分の操作として保存する。
-  // ノードは重なりの順の決まりどおりに入れる（枠は最後の枠のすぐ後、カードは末尾）
+  // ノードは重なりの順の決まりどおりに入れる（枠は最後の枠のすぐ後、カードは末尾）。
+  // at（足した所。盤面の座標）が値のある枠の中なら、その位置の順で並びに入れて値どおりに並べ直す（⌘Z 1 回で戻る）。
+  // 並べ直したら、並べ直しで動いた今あるノードの、足す前の位置と大きさを返す
   const addElements = (
     addedNodes: BoardFlowNode[],
     addedLines: Line[],
     edits: BoardEdit[],
-    key?: string
-  ): void => {
-    setNodes((current) => insertInStack(current, addedNodes, isFrameNode))
+    key?: string,
+    at?: XYPosition
+  ): GeometryChanges | null => {
+    const before = layoutBoard()
+    const changes =
+      at === undefined || addedNodes.length === 0
+        ? null
+        : followAdd(before, addedNodes.map(toBoardNode), at)
+    const shownNodes =
+      changes === null
+        ? addedNodes
+        : addedNodes.map((node) => {
+            const box = changes.get(node.id)
+            return box === undefined ? node : withBox(node, box)
+          })
+    if (changes !== null) showChanges(changes)
+    setNodes((current) => insertInStack(current, shownNodes, isFrameNode))
     setLines((current) => [...current, ...addedLines])
     selectOnly(
       addedNodes.map((node) => node.id),
       addedLines.map((line) => line.id)
     )
-    saveStep(edits, key)
+    saveStep(changes === null ? edits : withFollowedGeometry(edits, changes), key)
+    return changes === null
+      ? null
+      : new Map(before.nodes.filter((node) => changes.has(node.id)).map((node) => [node.id, node]))
   }
 
   // 画面の座標（client）を真ん中にして空のカードを足し、そのまま書き始める。足したカードは一番上に出る。
@@ -393,12 +417,14 @@ function BoardView({
       ...NEW_CARD_SIZE,
       data: { text: '' }
     }
-    addElements(
+    const restore = addElements(
       [card],
       [],
       [{ type: 'add-card', id, text: '', ...card.position, ...NEW_CARD_SIZE }],
-      addedKey(id)
+      addedKey(id),
+      center
     )
+    if (restore !== null) addedRestore.current.set(id, restore)
     setEditingId(id)
     justAddedId.current = id
   }
@@ -410,10 +436,18 @@ function BoardView({
       setEditingId((current) => (current === id ? null : current))
       const justAdded = justAddedId.current === id
       if (justAdded) justAddedId.current = null
+      const restore = addedRestore.current.get(id)
+      addedRestore.current.delete(id)
       if (justAdded && (text ?? '').trim() === '') {
         setNodes((current) => current.filter((node) => node.id !== id))
         // 足したことも取り消しの記録に残さない
-        history?.forgetLast(addedKey(id))
+        const undo = history?.forgetLast(addedKey(id))
+        if (restore !== undefined && undo !== undefined) {
+          // 値のある枠に足して並べ直していたら、足したときの取り消しを当て、並べ直した分も足す前に戻す
+          showChanges(restore)
+          void undo.then((edits) => save(edits))
+          return
+        }
         void save([{ type: 'remove-node', id }])
         return
       }
@@ -426,7 +460,7 @@ function BoardView({
       const undo = save([{ type: 'set-text', id, text }])
       if (!(justAdded && history?.mergeIntoLast(addedKey(id), undo))) history?.record(undo)
     },
-    [history, save, setNodes]
+    [history, save, setNodes, showChanges]
   )
   const cardEditing = useMemo(
     () => ({ editingId, finish: finishEditing }),
@@ -455,7 +489,8 @@ function BoardView({
       [frame],
       [],
       [{ type: 'add-frame', id, label: '', ...frame.position, ...NEW_FRAME_SIZE }],
-      addedKey(id)
+      addedKey(id),
+      center
     )
     setEditingFrameId(id)
   }

@@ -6,6 +6,7 @@ import {
   followDrop,
   followRemove,
   followResize,
+  withFollowedGeometry,
   type GeometryChanges
 } from '../src/board/follow-layout'
 
@@ -288,5 +289,29 @@ describe('followRemove：消したとき', () => {
       c: [40, 180, 260, 100],
       V2: [0, 0, 340, 320]
     })
+  })
+})
+
+describe('withFollowedGeometry：足す編集に並べ直した結果を当てる', () => {
+  it('足すカード・枠の位置と大きさを替え、ほかの変わったノードは位置と大きさの編集を後ろに足す', () => {
+    const changes: GeometryChanges = new Map([
+      ['N', { x: 40, y: 180, width: 260, height: 140 }],
+      ['b', { x: 40, y: 360, width: 260, height: 100 }]
+    ])
+    expect(
+      withFollowedGeometry(
+        [
+          { type: 'add-card', id: 'N', text: '', x: 0, y: 0, width: 260, height: 140 },
+          { type: 'set-node-color', id: 'N', color: '1' },
+          { type: 'add-frame', id: 'P', label: '', x: 5, y: 5, width: 480, height: 320 }
+        ],
+        changes
+      )
+    ).toEqual([
+      { type: 'add-card', id: 'N', text: '', x: 40, y: 180, width: 260, height: 140 },
+      { type: 'set-node-color', id: 'N', color: '1' },
+      { type: 'add-frame', id: 'P', label: '', x: 5, y: 5, width: 480, height: 320 },
+      { type: 'set-geometry', id: 'b', x: 40, y: 360, width: 260, height: 100 }
+    ])
   })
 })

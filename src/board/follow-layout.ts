@@ -8,7 +8,7 @@
 // - 値のある枠の中のものを消したら詰める。枠を消したときは中身を残し、外の値のある枠の並びに入れる
 // 値のある枠に関わらない操作には何もしない（null を返す。アプリは今までどおりに保存する）
 
-import type { Geometry, SetGeometryEdit } from './board-edit'
+import type { BoardEdit, Geometry, SetGeometryEdit } from './board-edit'
 import type { Board, BoardNode } from './board-model'
 import { FlowLayout, type ContainerId } from './flow-layout'
 
@@ -124,6 +124,20 @@ export function followRemove(before: Board, ids: readonly string[]): GeometryCha
 /** 並べ直した結果を、位置と大きさを保存する編集にする */
 export function geometryEdits(changes: GeometryChanges): SetGeometryEdit[] {
   return [...changes].map(([id, box]) => ({ type: 'set-geometry', id, ...box }))
+}
+
+/** 足す編集（カード・枠）の位置と大きさを並べ直した結果に替え、ほかの変わったノードの位置と大きさの編集を後ろに足す */
+export function withFollowedGeometry(edits: BoardEdit[], changes: GeometryChanges): BoardEdit[] {
+  const added = new Set<string>()
+  const replaced = edits.map((edit): BoardEdit => {
+    if (edit.type !== 'add-card' && edit.type !== 'add-frame') return edit
+    const box = changes.get(edit.id)
+    if (box === undefined) return edit
+    added.add(edit.id)
+    return { ...edit, ...box }
+  })
+  const others = new Map([...changes].filter(([id]) => !added.has(id)))
+  return [...replaced, ...geometryEdits(others)]
 }
 
 /** point を含む枠のうち一番内側の枠（skip の枠とその中は除く）。なければ盤面の一番上（undefined）。

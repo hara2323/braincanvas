@@ -140,6 +140,24 @@ describe('parseBoard の枠の並べ方（layout）', () => {
     ])
   })
 
+  it('flow が grid なら columns（1 以上の整数）を読み、なければ読めない。ほかの向きでは columns を見ない', () => {
+    expect(
+      layoutsOf([
+        { id: 'a', type: 'group', layout: { flow: 'grid', columns: 3, gap: 20 } },
+        { id: 'b', type: 'group', layout: { flow: 'grid', columns: 0 } },
+        { id: 'c', type: 'group', layout: { flow: 'grid', columns: 1.5 } },
+        { id: 'd', type: 'group', layout: { flow: 'grid', columns: '2' } },
+        { id: 'e', type: 'group', layout: { flow: 'column', columns: 2 } }
+      ])
+    ).toEqual([
+      { flow: 'grid', columns: 3, gap: 20, padding: 40 },
+      undefined,
+      undefined,
+      undefined,
+      { flow: 'column', gap: 40, padding: 40 }
+    ])
+  })
+
   it('flow が free なら自由な置き方の値として読み、ほかの項目は見ない', () => {
     expect(
       layoutsOf([

@@ -8,8 +8,8 @@ import type { Board, BoardNode, Card, Frame, FrameLayout } from './board-model'
 
 /** 並びの向き。column は縦 1 列（上下に重ならずに積まれ、どれも横の範囲が重なる）、row は横 1 行
  * （左右に重ならずに並び、どれも縦の範囲が重なる）、free はどちらでもない置き方、empty は中身がない。
- * 中身が 1 つなら column とする */
-export type Flow = 'column' | 'row' | 'free' | 'empty'
+ * 中身が 1 つなら column とする。grid（格子）は並べ方の値のある枠だけで、位置からは見分けない */
+export type Flow = 'column' | 'row' | 'grid' | 'free' | 'empty'
 
 /** 入れ子の中の枠。children はその枠にじかに入っているもの（並びの順）。
  * 並べ方の値のある枠の flow は値の向き（中身がなければ empty） */
@@ -135,7 +135,7 @@ function rangesShareSpan(nodes: readonly Geometry[], axis: Axis): boolean {
   return start < end
 }
 
-/** 並びの順に並べる。横 1 行は左から右、それ以外は上から下（同じ高さなら左から右） */
+/** 並びの順に並べる。横 1 行は左から右、それ以外（格子も）は上から下（同じ高さなら左から右） */
 export function inFlowOrder<T extends Geometry>(items: readonly T[], flow: Flow): T[] {
   return flow === 'row' ? [...items].sort((a, b) => a.x - b.x || a.y - b.y) : byReadingOrder(items)
 }

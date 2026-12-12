@@ -626,3 +626,113 @@ describe('FlowLayout：そろえる値（stretch）と自由な置き方の値',
     expect(() => layout.setFlow('F', 'column')).toThrow()
   })
 })
+
+describe('FlowLayout：格子', () => {
+  // 中身がすっかり入る大きさで始める（並べ直すと中身にぴったりになる）
+  const laid = (id: string, x: number, y: number, layout: FrameLayout, size = 1000): Frame => ({
+    ...frame(id, x, y, size, size),
+    layout
+  })
+  const grid = (columns: number, more: Partial<FrameLayout> = {}): FrameLayout =>
+    ({ flow: 'grid', columns, gap: 40, padding: 40, ...more }) as FrameLayout
+  // 縦 1 列に並んだカード a・b・c（260×100）の枠
+  const three = (layout: FrameLayout): Board =>
+    board(laid('G', 0, 0, layout, 440), card('a', 40, 40), card('b', 40, 180), card('c', 40, 320))
+
+  it('左から右へ列の数ずつ並べ、上から下へ折り返し、枠を中身にぴったり合わせる', () => {
+    const layout = new FlowLayout(three({ flow: 'column', gap: 40, padding: 40 }))
+    layout.applyLayout('G', grid(2))
+    expect(boxOf(layout, 'a')).toEqual([40, 40, 260, 100])
+    expect(boxOf(layout, 'b')).toEqual([340, 40, 260, 100])
+    expect(boxOf(layout, 'c')).toEqual([40, 180, 260, 100])
+    expect(boxOf(layout, 'G')).toEqual([0, 0, 640, 320])
+  })
+
+  it('列の幅はその列で一番広いもの、行の高さはその行で一番高いもので、ます目の左上にそろえる', () => {
+    const layout = new FlowLayout(
+      board(
+        laid('G', 0, 0, grid(2)),
+        card('a', 40, 40),
+        card('b', 340, 40, 60, 320),
+        card('c', 40, 180, 150),
+        card('d', 340, 180, 100, 200)
+      )
+    )
+    layout.applyLayout('G', grid(2))
+    expect(boxOf(layout, 'b')).toEqual([340, 40, 320, 60])
+    expect(boxOf(layout, 'c')).toEqual([40, 180, 260, 150])
+    expect(boxOf(layout, 'd')).toEqual([340, 180, 200, 100])
+    expect(boxOf(layout, 'G')).toEqual([0, 0, 700, 370])
+  })
+
+  it('入れると、その番号から後ろが 1 つずつ送られて折り返す', () => {
+    const layout = new FlowLayout(three(grid(2)))
+    layout.applyLayout('G', grid(2))
+    layout.addNode(card('n', 0, 0, 60), 'G', 1)
+    expect(boxOf(layout, 'n')).toEqual([340, 40, 260, 60])
+    expect(boxOf(layout, 'b')).toEqual([40, 180, 260, 100])
+    expect(boxOf(layout, 'c')).toEqual([340, 180, 260, 100])
+    expect(boxOf(layout, 'G')).toEqual([0, 0, 640, 320])
+  })
+
+  it('列の数が中身より多ければ、中身の数の幅にする', () => {
+    const layout = new FlowLayout(three(grid(2)))
+    layout.applyLayout('G', grid(5))
+    expect(boxOf(layout, 'c')).toEqual([640, 40, 260, 100])
+    expect(boxOf(layout, 'G')).toEqual([0, 0, 940, 180])
+  })
+
+  it('名前のある枠のある行の前と、先頭の行が名前のある枠なら上は、名前の分（40）より狭くしない', () => {
+    const named = (id: string, x: number, y: number, label: string): Frame => ({
+      ...frame(id, x, y, 200, 100, label)
+    })
+    const layout = new FlowLayout(
+      board(
+        laid('G', 0, 0, grid(2, { gap: 20, padding: 20 })),
+        named('L1', 20, 20, 'x'),
+        card('a', 240, 20),
+        card('b', 20, 140),
+        named('L2', 300, 140, 'y')
+      )
+    )
+    layout.applyLayout('G', grid(2, { gap: 20, padding: 20 }))
+    expect(boxOf(layout, 'L1')).toEqual([20, 40, 200, 100])
+    expect(boxOf(layout, 'a')).toEqual([300, 40, 260, 100])
+    expect(boxOf(layout, 'b')).toEqual([20, 180, 260, 100])
+    expect(boxOf(layout, 'L2')).toEqual([300, 180, 200, 100])
+    expect(boxOf(layout, 'G')).toEqual([0, 0, 580, 300])
+  })
+
+  it('そろえる値があれば、中の枠をます目の幅と高さにそろえる（カードは変えない）', () => {
+    const layout = new FlowLayout(
+      board(
+        laid('G', 0, 0, grid(2, { stretch: true })),
+        frame('A', 40, 40, 200, 100),
+        card('a', 340, 40, 150),
+        card('b', 40, 230, 60),
+        frame('B', 340, 230, 300, 80)
+      )
+    )
+    layout.applyLayout('G', grid(2, { stretch: true }))
+    expect(boxOf(layout, 'A')).toEqual([40, 40, 260, 150])
+    expect(boxOf(layout, 'a')).toEqual([340, 40, 260, 150])
+    expect(boxOf(layout, 'b')).toEqual([40, 230, 260, 60])
+    expect(boxOf(layout, 'B')).toEqual([340, 230, 300, 80])
+    expect(boxOf(layout, 'G')).toEqual([0, 0, 680, 350])
+  })
+
+  it('幅から列の数を決める：列の数ごとのぴったりの幅のうち一番近いもの（中身の数まで）', () => {
+    const layout = new FlowLayout(three({ flow: 'column', gap: 40, padding: 40 }))
+    expect(layout.columnsForWidth('G', 340)).toBe(1)
+    expect(layout.columnsForWidth('G', 480)).toBe(1)
+    expect(layout.columnsForWidth('G', 500)).toBe(2)
+    expect(layout.columnsForWidth('G', 940)).toBe(3)
+    expect(layout.columnsForWidth('G', 2000)).toBe(3)
+  })
+
+  it('格子の枠の向きは、上下左右に置くときに変えない', () => {
+    const layout = new FlowLayout(three(grid(2)))
+    expect(() => layout.setFlow('G', 'row')).toThrow()
+    expect(layout.flowOf('G')).toBe('grid')
+  })
+})

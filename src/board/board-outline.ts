@@ -2,7 +2,14 @@
 // 位置は出さない（入れ子と並びの順で表す）。カードは id と 1 行目、枠は名前と id と並びの向き
 // （並べ方の値のある枠は、値の向き・間隔・余白）を出す
 
-import type { Board, BoardNode, CanvasColor, FrameLayout, Line } from './board-model'
+import {
+  gridColumns,
+  type Board,
+  type BoardNode,
+  type CanvasColor,
+  type FrameLayout,
+  type Line
+} from './board-model'
 import {
   buildTree,
   findFrame,
@@ -38,6 +45,7 @@ const INDENT = '  '
 const FLOW_NAMES: Record<Flow, string> = {
   column: '縦 1 列',
   row: '横 1 行',
+  grid: '格子',
   free: '自由な置き方',
   empty: '空'
 }
@@ -201,12 +209,17 @@ function describeNodeLine(node: BoardNode): string {
   return `${node.id}  ${firstLine(node.text, FIRST_LINE_MAX)}${notes.length === 0 ? '' : `  （${notes.join('・')}）`}`
 }
 
-/** 並べ方の値を短く：向き・間隔・余白（そろえる値があれば添える）。自由な置き方の値は、値のない枠と見分けられるようにする */
+/** 並べ方の値を短く：向き（格子は列の数も）・間隔・余白（そろえる値があれば添える）。
+ * 自由な置き方の値は、値のない枠と見分けられるようにする */
 export function describeLayout(layout: FrameLayout): string {
   if (layout.flow === 'free') return `${FLOW_NAMES.free}（値）`
-  const stretch =
-    layout.stretch === true ? `・中の枠の${layout.flow === 'row' ? '高さ' : '幅'}をそろえる` : ''
-  return `${FLOW_NAMES[layout.flow]}・間隔 ${layout.gap}・余白 ${layout.padding}${stretch}`
+  const stretched = { column: '幅', row: '高さ', grid: '幅と高さ' }[layout.flow]
+  const stretch = layout.stretch === true ? `・中の枠の${stretched}をそろえる` : ''
+  const flow =
+    layout.flow === 'grid'
+      ? `${FLOW_NAMES.grid} ${gridColumns(layout)} 列`
+      : FLOW_NAMES[layout.flow]
+  return `${flow}・間隔 ${layout.gap}・余白 ${layout.padding}${stretch}`
 }
 
 export function frameName(frame: { label?: string }): string {

@@ -32,14 +32,16 @@ export interface Card {
   frame?: string
 }
 
-/** 枠の並べ方の向き。column は縦 1 列、row は横 1 行 */
-export type LayoutFlow = 'column' | 'row'
+/** 枠の並べ方の向き。column は縦 1 列、row は横 1 行、grid は格子（左から右へ columns 個ずつ並べ、上から下へ折り返す） */
+export type LayoutFlow = 'column' | 'row' | 'grid'
 
 /** 並べる値：中身を flow の向きに、縁との間を padding（4 辺共通）、中身どうしの間を gap にして並べ、
- * 枠の大きさを中身に合わせる。stretch なら、中の枠の高さ（縦 1 列なら幅）を、中身で一番大きいものにそろえる
- * （Figma の Fill。カードの大きさは変えない） */
+ * 枠の大きさを中身に合わせる。stretch なら、中の枠の高さ（縦 1 列なら幅、格子なら幅と高さ）を、
+ * 中身で一番大きいもの（格子なら同じ列・同じ行で一番大きいもの）にそろえる（Figma の Fill。カードの大きさは変えない）。
+ * columns は格子の列の数（1 以上の整数）で、格子のときだけ持つ */
 export interface FlowFrameLayout {
   flow: LayoutFlow
+  columns?: number
   gap: number
   padding: number
   stretch?: true
@@ -62,16 +64,28 @@ export function isFlowLayout(layout: FrameLayout | undefined): layout is FlowFra
 /** `"layout"` で gap・padding を省いたときの値 */
 export const DEFAULT_LAYOUT_SPACING = 40
 
+/** 格子の列の数（格子でなければ 1） */
+export function gridColumns(layout: FlowFrameLayout): number {
+  return layout.flow === 'grid' ? (layout.columns ?? 1) : 1
+}
+
 /** ファイルの `"layout"` の値を読む。項目がなければ undefined、読めなければ 'unreadable'。
- * flow は column・row・free（なければ読めない）。free ならほかの項目は見ない。
+ * flow は column・row・grid・free（なければ読めない）。free ならほかの項目は見ない。
+ * grid なら columns（1 以上の整数）が要る（ほかの向きでは columns を見ない）。
  * gap・padding は 0 以上の数で、省けば DEFAULT_LAYOUT_SPACING。数は整数に丸める。
  * stretch は true か false（省けば false）。ほかの項目は見ない */
 export function readFrameLayout(value: unknown): FrameLayout | 'unreadable' | undefined {
   if (value === undefined) return undefined
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return 'unreadable'
-  const { flow, gap, padding, stretch } = value as Record<string, unknown>
+  const { flow, columns, gap, padding, stretch } = value as Record<string, unknown>
   if (flow === 'free') return { flow }
-  if (flow !== 'column' && flow !== 'row') return 'unreadable'
+  if (flow !== 'column' && flow !== 'row' && flow !== 'grid') return 'unreadable'
+  if (
+    flow === 'grid' &&
+    !(typeof columns === 'number' && Number.isInteger(columns) && columns >= 1)
+  ) {
+    return 'unreadable'
+  }
   const spacing = (number: unknown): number | undefined =>
     number === undefined
       ? DEFAULT_LAYOUT_SPACING
@@ -82,7 +96,13 @@ export function readFrameLayout(value: unknown): FrameLayout | 'unreadable' | un
   const readPadding = spacing(padding)
   if (readGap === undefined || readPadding === undefined) return 'unreadable'
   if (stretch !== undefined && typeof stretch !== 'boolean') return 'unreadable'
-  return { flow, gap: readGap, padding: readPadding, ...(stretch === true ? { stretch } : {}) }
+  return {
+    flow,
+    ...(flow === 'grid' ? { columns: columns as number } : {}),
+    gap: readGap,
+    padding: readPadding,
+    ...(stretch === true ? { stretch } : {})
+  }
 }
 
 /** 枠（JSON Canvas の group ノード）。中に入るものは位置で決まる。missing と frame はカードと同じ

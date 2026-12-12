@@ -248,6 +248,20 @@ describe('applyBoardEdits', () => {
     expect(h.layout).toEqual({ flow: 'free' })
   })
 
+  it('格子は flow の次に columns を書く', () => {
+    const source = JSON.stringify({ nodes: [{ id: 'g', type: 'group' }] })
+    const result = applyBoardEdits(source, [
+      {
+        type: 'set-frame-layout',
+        id: 'g',
+        layout: { gap: 20, padding: 40, flow: 'grid', columns: 2 } as never
+      }
+    ])
+    expect(JSON.stringify(JSON.parse(result).nodes[0].layout)).toBe(
+      '{"flow":"grid","columns":2,"gap":20,"padding":40}'
+    )
+  })
+
   it('枠の並べ方を書き換え、null なら項目を消す。枠でないノードには書かない', () => {
     const source = JSON.stringify({
       nodes: [

@@ -218,6 +218,26 @@ describe('formatOutline', () => {
     )
   })
 
+  it('格子は列の数を添える', () => {
+    const nodes: BoardNode[] = [
+      {
+        ...frame('g', 0, 0, 640, 180, '表'),
+        layout: { flow: 'grid', columns: 2, gap: 40, padding: 40, stretch: true }
+      },
+      card('a', 40, 40),
+      card('b', 340, 40)
+    ]
+    expect(outline({ nodes, edges: [] })).toBe(
+      [
+        'カード 2・枠 1・線 0',
+        '枠「表」 g  格子 2 列・間隔 40・余白 40・中の枠の幅と高さをそろえる',
+        '  a  ## a',
+        '  b  ## b',
+        ''
+      ].join('\n')
+    )
+  })
+
   it('枠が見つからないときは、わけを返す', () => {
     expect(formatOutline(sample, { frame: '中' })).toEqual({
       ok: false,

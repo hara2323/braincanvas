@@ -9,7 +9,8 @@
 //   （縮んでも寄せない。一度縮んでからまた伸びたときは、それまでで一番大きかったときを超えた分だけずらす）。
 //   上・左に置いたものは、伸びたら、手前の空いている分だけ上・左へ伸ばす
 // - 並べ方の値（layout）のある枠は、中身が変わるたびに、値どおりに並べ直す：中身を並びの順に、縁との間を余白、
-//   中身どうしの間を間隔にして置き（縦 1 列は左、横 1 行は上にそろえる）、枠の大きさを中身にぴったり合わせる。
+//   中身どうしの間を間隔にして置き（縦 1 列は左、横 1 行は上にそろえる。格子は左から右へ列の数ずつ並べて折り返し、
+//   ます目の左上にそろえる）、枠の大きさを中身にぴったり合わせる。
 //   名前のある枠の上は、名前の分（40）より狭くあけない。そろえる値（stretch）があれば、中の枠の高さ（縦 1 列なら幅）を
 //   一番大きいものにそろえる。値のない枠に値を付けるのは adopt（いつ付けるかは使う側が決める）
 // - 自由な置き方の値（flow: free）のある枠は、値のない自由な置き方の枠と同じに扱い、adopt で値を付けない
@@ -18,6 +19,7 @@ import { PLACEMENT_GAP } from './card-placement'
 import type { Geometry } from './board-edit'
 import {
   DEFAULT_LAYOUT_SPACING,
+  gridColumns,
   isFlowLayout,
   type Board,
   type BoardNode,
@@ -123,14 +125,19 @@ export class FlowLayout {
   }
 
   /** 入れ物の並びの向きを変える（今ある中身は動かさない）。並べる値のある枠なら値の向きも変える
-   * （並べ方の値のある枠を自由な置き方にはしない。自由な置き方の値の枠の向きは変えない） */
+   * （並べ方の値のある枠を自由な置き方にはしない。自由な置き方の値の枠と格子の枠の向きは変えない） */
   setFlow(container: ContainerId, flow: 'column' | 'row' | 'free'): void {
     const layout = this.layoutOf(container)
     if (layout !== undefined) {
-      if (flow === 'free' || layout.flow === 'free') {
-        throw new Error('並べ方の値のある枠の向きを、自由な置き方との間で変えない')
+      if (flow === 'free' || layout.flow === 'free' || layout.flow === 'grid') {
+        throw new Error('並べ方の値のある枠の向きを、自由な置き方・格子との間で変えない')
       }
-      this.setLayout(container!, { ...layout, flow })
+      this.setLayout(container!, {
+        flow,
+        gap: layout.gap,
+        padding: layout.padding,
+        ...(layout.stretch === true ? { stretch: true } : {})
+      })
     }
     this.flows.set(container, flow)
   }
@@ -642,6 +649,10 @@ export class FlowLayout {
   /** 並べる値のある枠の中身を、値どおりの位置に置く（そろえる値があれば、先に中の枠の大きさをそろえる）。
    * この枠の大きさは変えず、外へも伝えない */
   private arrangeContents(frameId: string, layout: FlowFrameLayout): void {
+    if (layout.flow === 'grid') {
+      this.arrangeGrid(frameId, layout)
+      return
+    }
     const frame = this.nodes.get(frameId)!
     const list = this.children(frameId)
     if (layout.stretch === true) {
@@ -670,11 +681,94 @@ export class FlowLayout {
     Object.assign(node, this.fittedSize(id, layout))
   }
 
+  /** 格子の中身を置く：左から右へ列の数ずつ並べ、上から下へ折り返す。列の幅はその列で一番広いもの、行の高さは
+   * その行で一番高いもので、中身はます目の左上にそろえる。そろえる値があれば、先に中の枠をます目の大きさにそろえる */
+  private arrangeGrid(frameId: string, layout: FlowFrameLayout): void {
+    const frame = this.nodes.get(frameId)!
+    if (layout.stretch === true) {
+      for (const id of this.children(frameId)) this.refit(id)
+    }
+    const grid = this.gridPlan(frameId, layout)
+    let y = frame.y + grid.top
+    for (const [rowIndex, row] of grid.rows.entries()) {
+      y += grid.rowGaps[rowIndex]
+      let x = frame.x + layout.padding
+      for (const [column, id] of row.entries()) {
+        if (column > 0) x += layout.gap
+        const node = this.nodes.get(id)!
+        if (layout.stretch === true && node.type === 'group') {
+          node.width = grid.widths[column]
+          node.height = grid.heights[rowIndex]
+        }
+        this.shift(id, x - node.x, y - node.y)
+        x += grid.widths[column]
+      }
+      y += grid.heights[rowIndex]
+    }
+  }
+
+  /** 格子のます目：行ごとの中身、列ごとの幅（その列で一番広いもの）、行ごとの高さ（その行で一番高いもの）、
+   * 行の前の間（先頭の行は 0。名前のある枠のある行の前は、名前の分より狭くしない）、上の余白（先頭の行に名前のある枠があれば、
+   * 名前の分より狭くしない）。columns は列の数（省けば値の列の数） */
+  private gridPlan(
+    frameId: string,
+    layout: FlowFrameLayout,
+    columns = gridColumns(layout)
+  ): { rows: string[][]; widths: number[]; heights: number[]; rowGaps: number[]; top: number } {
+    const list = this.children(frameId)
+    const rows: string[][] = []
+    for (let index = 0; index < list.length; index += columns) {
+      rows.push(list.slice(index, index + columns))
+    }
+    const widths = (rows[0] ?? []).map((_, column) =>
+      Math.max(...rows.map((row) => (row[column] === undefined ? 0 : this.box(row[column]).width)))
+    )
+    const heights = rows.map((row) => Math.max(...row.map((id) => this.box(id).height)))
+    const labeled = rows.map((row) => row.some((id) => this.isLabeledFrame(id)))
+    const rowGaps = rows.map((_, index) =>
+      index === 0 ? 0 : labeled[index] ? Math.max(layout.gap, LABELED_FRAME_GAP) : layout.gap
+    )
+    const top = labeled[0] === true ? Math.max(layout.padding, LABELED_FRAME_GAP) : layout.padding
+    return { rows, widths, heights, rowGaps, top }
+  }
+
+  /** 格子を、中身にぴったり合わせた大きさ */
+  private gridSize(
+    frameId: string,
+    layout: FlowFrameLayout,
+    columns = gridColumns(layout)
+  ): { width: number; height: number } {
+    const { widths, heights, rowGaps, top } = this.gridPlan(frameId, layout, columns)
+    return {
+      width: layout.padding * 2 + sum(widths) + layout.gap * (widths.length - 1),
+      height: top + sum(heights) + sum(rowGaps) + layout.padding
+    }
+  }
+
+  /** 並べる値のある枠を幅 width にするなら、何列にするのがよいか：列の数ごとに中身にぴったりの格子の幅を出し、
+   * width に一番近いもの（同じなら少ない方）。1 から中身の数まで（中身がなければ 1） */
+  columnsForWidth(frameId: string, width: number): number {
+    const layout = this.flowLayoutOf(frameId)
+    const count = this.children(frameId).length
+    if (layout === undefined || count === 0) return 1
+    let best = 1
+    let bestDistance = Infinity
+    for (let columns = 1; columns <= count; columns++) {
+      const distance = Math.abs(this.gridSize(frameId, layout, columns).width - width)
+      if (distance < bestDistance) {
+        best = columns
+        bestDistance = distance
+      }
+    }
+    return best
+  }
+
   /** 並べる値のある枠を、中身にぴったり合わせた大きさ。中身の今の大きさから決める（中身の位置には頼らない）。
    * 中身がなければ、新しい枠と同じ大きさ */
   private fittedSize(frameId: string, layout: FlowFrameLayout): { width: number; height: number } {
     const list = this.children(frameId)
     if (list.length === 0) return { width: MIN_FRAME_WIDTH, height: EMPTY_FRAME_HEIGHT }
+    if (layout.flow === 'grid') return this.gridSize(frameId, layout)
     const axis: Axis = layout.flow === 'row' ? 'x' : 'y'
     const cross: Axis = axis === 'x' ? 'y' : 'x'
     const boxes = list.map((id) => this.box(id))
@@ -803,6 +897,10 @@ function size(box: Geometry, axis: Axis): number {
 }
 
 /** 数の真ん中の値（数が偶数個なら、真ん中の 2 つの平均）。数がなければ undefined */
+function sum(values: readonly number[]): number {
+  return values.reduce((total, value) => total + value, 0)
+}
+
 function median(values: readonly number[]): number | undefined {
   if (values.length === 0) return undefined
   const sorted = [...values].sort((a, b) => a - b)

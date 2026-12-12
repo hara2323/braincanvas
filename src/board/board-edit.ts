@@ -3,6 +3,7 @@
 
 import { NEW_BOARD_INDENT } from './board-create'
 import {
+  gridColumns,
   isCanvasColor,
   readFrameLayout,
   type CanvasColor,
@@ -897,13 +898,14 @@ function roundGeometry({ x, y, width, height }: Geometry): Geometry {
   }
 }
 
-/** 並べ方を、ファイルに書く形（flow・gap・padding・stretch の順の新しいオブジェクト）にする。
- * 自由な置き方は flow だけ。stretch は true のときだけ書く */
+/** 並べ方を、ファイルに書く形（flow・columns・gap・padding・stretch の順の新しいオブジェクト）にする。
+ * 自由な置き方は flow だけ。columns は格子のときだけ、stretch は true のときだけ書く */
 function layoutJson(layout: FrameLayout): JsonObject {
   if (layout.flow === 'free') return { flow: layout.flow }
   const { flow, gap, padding, stretch } = layout
   return {
     flow,
+    ...(flow === 'grid' ? { columns: gridColumns(layout) } : {}),
     gap: Math.round(gap),
     padding: Math.round(padding),
     ...(stretch === true ? { stretch } : {})

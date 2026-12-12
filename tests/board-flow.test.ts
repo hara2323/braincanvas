@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
+import type { Board } from '../src/board/board-model'
 import {
   CHANGED_CLASS,
+  toBoardNode,
+  toFlowNodes,
   withGlow,
   withSelection,
   type BoardFlowNode
@@ -46,5 +49,28 @@ describe('withGlow', () => {
   it('ids が空なら同じ並びを返す', () => {
     const nodes = [card('a')]
     expect(withGlow(nodes, new Set())).toBe(nodes)
+  })
+})
+
+describe('toFlowNodes と toBoardNode', () => {
+  it('枠の並べ方（layout）は画面のノードに持たせ、盤面に戻すと同じになる（コピーで写すため）', () => {
+    const board: Board = {
+      nodes: [
+        {
+          id: 'f',
+          type: 'group',
+          label: '枠',
+          x: 0,
+          y: 0,
+          width: 340,
+          height: 180,
+          layout: { flow: 'row', gap: 20, padding: 40 }
+        },
+        { id: 'g', type: 'group', x: 400, y: 0, width: 340, height: 180, color: '2' },
+        { id: 'a', type: 'text', text: 'A', x: 40, y: 40, width: 260, height: 100 }
+      ],
+      edges: []
+    }
+    expect(toFlowNodes(board).map(toBoardNode)).toEqual(board.nodes)
   })
 })

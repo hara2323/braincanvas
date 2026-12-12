@@ -1098,11 +1098,11 @@ function size(box: Geometry, axis: Axis): number {
   return axis === 'x' ? box.width : box.height
 }
 
-/** 数の真ん中の値（数が偶数個なら、真ん中の 2 つの平均）。数がなければ undefined */
 function sum(values: readonly number[]): number {
   return values.reduce((total, value) => total + value, 0)
 }
 
+/** 数の真ん中の値（数が偶数個なら、真ん中の 2 つの平均）。数がなければ undefined */
 function median(values: readonly number[]): number | undefined {
   if (values.length === 0) return undefined
   const sorted = [...values].sort((a, b) => a - b)

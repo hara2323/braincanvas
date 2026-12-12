@@ -71,3 +71,9 @@ export function historyFor(path: string): BoardHistory {
   }
   return history
 }
+
+/** 外から（Claude などが）盤面ファイルを書き換えた 1 回を、⌘Z で戻せるように覚える。
+ * undo はそれを元に戻す編集（main が作る）。戻すものがなければ覚えない */
+export function recordExternalChange(path: string, undo: BoardEdit[]): void {
+  if (undo.length > 0) historyFor(path).record(Promise.resolve(undo))
+}

@@ -25,6 +25,7 @@ import FrameNode, {
   type FrameFlowNode
 } from '../board-elements/FrameNode'
 import LineEdge, { type LineFlowEdge } from '../board-elements/LineEdge'
+import { recordExternalChange } from './board-history'
 import {
   FRAME_Z_INDEX,
   NEW_CARD_SIZE,
@@ -137,9 +138,11 @@ function BoardCanvas({ boardPath, viewports, active = true }: BoardCanvasProps):
     let cancelled = false
     window.braincanvas
       .readBoard(boardPath)
-      .then((source) => {
+      .then(({ text, undo }) => {
+        // タブが裏にあった間などに外から書き換えられていたら、それも ⌘Z の 1 回分として覚える
+        recordExternalChange(boardPath, undo)
         if (cancelled) return
-        const board = parseBoard(source)
+        const board = parseBoard(text)
         setLoaded({ path: boardPath, nodes: toFlowNodes(board), lines: board.edges })
         setFailedPath(null)
       })
@@ -273,15 +276,17 @@ function BoardView({
     setLines(board.edges)
     keepLinesSelected(new Set(board.edges.map((line) => line.id)))
   }
-  // 盤面をファイルから読み直して出し直す（取り消し・やり直しの後）
+  // 盤面をファイルから読み直して出し直す（取り消し・やり直しの後）。その間に外から書き換えられていたら覚える
   const reload = async (): Promise<void> => {
     if (path === null) return
-    showBoard(parseBoard(await window.braincanvas.readBoard(path)))
+    const { text, undo } = await window.braincanvas.readBoard(path)
+    recordExternalChange(path, undo)
+    showBoard(parseBoard(text))
   }
 
-  // ⌘Z で取り消し、⇧⌘Z でやり直す。戻したらファイルを読み直して出し直す。
-  // 自分の操作の後に外から変わった所は戻さず、しばらく知らせる
-  const { keptExternal } = useUndoRedo({
+  // ⌘Z で取り消し、⇧⌘Z でやり直す（自分の操作と、外からの書き換え）。戻したらファイルを読み直して出し直す。
+  // 戻す操作の後に変わった所は戻さず、しばらく知らせる
+  const { keptLater } = useUndoRedo({
     active,
     history,
     saveEdits,
@@ -713,11 +718,11 @@ function BoardView({
           </FrameEditingContext>
         </LineEditingContext>
       </CardEditingContext>
-      {(saveFailed || unreadable || keptExternal) && (
+      {(saveFailed || unreadable || keptLater) && (
         <div className="absolute top-3 left-3 flex flex-col items-start gap-1">
           {saveFailed && <Notice>保存できませんでした</Notice>}
           {unreadable && <Notice>外からの変更を読めませんでした</Notice>}
-          {keptExternal && <Notice info>外から変わった所は戻しませんでした</Notice>}
+          {keptLater && <Notice info>後から変わった所は戻しませんでした</Notice>}
         </div>
       )}
     </SaveGeometryContext>

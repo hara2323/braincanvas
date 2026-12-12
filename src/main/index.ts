@@ -243,7 +243,7 @@ app.whenReady().then(() => {
     }
   )
 
-  // 一覧にある盤面ファイルの中身と、その番号を返す
+  // 一覧にある盤面ファイルの中身と、その番号、前に画面へ渡した中身から外で変わった分を元に戻す編集を返す
   ipcMain.handle('read-board', async (_event, path: unknown): Promise<ShownBoard> => {
     if (typeof path !== 'string' || !knownBoardPaths.has(path)) {
       throw new Error('一覧にない盤面は読めない')
@@ -264,14 +264,14 @@ app.whenReady().then(() => {
   )
 
   // 一覧にある盤面ファイルを見張る。外から変わったら、頼んだ画面に 'board-changed' で
-  // 中身（読めなければ null）とその番号を送る
+  // 中身（読めなければ null）とその番号、外からの変更を元に戻す編集を送る
   ipcMain.handle('watch-board', (event, path: unknown): void => {
     if (typeof path !== 'string' || !knownBoardPaths.has(path)) {
       throw new Error('一覧にない盤面は見張れない')
     }
     const sender = event.sender
-    boardSync.watch(path, (text, shown) => {
-      if (!sender.isDestroyed()) sender.send('board-changed', path, text, shown)
+    boardSync.watch(path, (text, shown, undo) => {
+      if (!sender.isDestroyed()) sender.send('board-changed', path, text, shown, undo)
     })
   })
 

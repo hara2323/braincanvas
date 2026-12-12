@@ -137,7 +137,7 @@ The user names things by frame name or card heading. Look for them in the outlin
 
 ## Undo and safety
 
-The app's ⌘Z undoes only the user's own edits, not yours, and there is no version history yet. Before deleting or rewriting existing cards, frames or lines, confirm with the user.
+When the board has been open in the app, the user can undo each of your writes with ⌘Z: one write (one `braincanvas edit` run) is one step. A board not opened in the app since it started cannot be undone, and there is no version history yet. Before deleting or rewriting existing cards, frames or lines, confirm with the user.
 
 ## Writing a document from a board
 

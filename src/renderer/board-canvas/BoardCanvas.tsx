@@ -494,9 +494,10 @@ function BoardView({
           void undo.then((edits) => save(edits))
           return
         }
-        // 書いている間に外からの変更が記録に積まれ、足したことを取り消せないとき：値のある枠に足していたら、
-        // 消したときと同じく詰める（足す前の位置に戻すと、外からの変更で動いたものまで戻すため）
-        const changes = restore === undefined ? null : followRemove(before, [id])
+        // 書いている間に外からの変更が記録に積まれ、足したことを取り消せないときなど：今、値のある枠に入っていれば、
+        // 消したときと同じく詰める（足す前の位置に戻すと、外からの変更で動いたものまで戻すため。
+        // 足したときは値のない枠でも、書いている間に Claude が値を付けて並べ直していることがある）
+        const changes = followRemove(before, [id])
         if (changes !== null) showChanges(changes)
         void save([
           { type: 'remove-node', id },

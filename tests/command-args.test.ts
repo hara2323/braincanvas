@@ -40,11 +40,53 @@ describe('readCommandArgs', () => {
   it('edit：盤面ファイルと、--dry-run を読む', () => {
     expect(readCommandArgs(argv('edit', '/b/x.canvas'), true)).toEqual({
       ok: true,
-      request: { command: 'edit', board: '/b/x.canvas', dryRun: false }
+      request: { command: 'edit', board: '/b/x.canvas', dryRun: false, shot: false }
     })
     expect(readCommandArgs(argv('edit', '--dry-run', '/b/x.canvas'), true)).toEqual({
       ok: true,
-      request: { command: 'edit', board: '/b/x.canvas', dryRun: true }
+      request: { command: 'edit', board: '/b/x.canvas', dryRun: true, shot: false }
+    })
+  })
+
+  it('edit：--shot は値をとらず、画像を書くフォルダは --out でとる', () => {
+    expect(readCommandArgs(argv('edit', '/b/x.canvas', '--dry-run', '--shot'), true)).toEqual({
+      ok: true,
+      request: { command: 'edit', board: '/b/x.canvas', dryRun: true, shot: true }
+    })
+    expect(readCommandArgs(argv('edit', '--shot', '/b/x.canvas'), true)).toEqual({
+      ok: true,
+      request: { command: 'edit', board: '/b/x.canvas', dryRun: false, shot: true }
+    })
+    expect(
+      readCommandArgs(argv('edit', '/b/x.canvas', '--shot', '--out', '/tmp/shots'), true)
+    ).toEqual({
+      ok: true,
+      request: {
+        command: 'edit',
+        board: '/b/x.canvas',
+        dryRun: false,
+        shot: true,
+        out: '/tmp/shots'
+      }
+    })
+    expect(readCommandArgs(argv('edit', '/b/x.canvas', '--out', '/tmp/shots'), true)).toEqual({
+      ok: false,
+      error: '--out は --shot と一緒に使ってください（撮った画像を書くフォルダです）'
+    })
+  })
+
+  it('edit：前の書き方（盤面ファイルの後の --shot <フォルダ>）も、フォルダを --out として読む', () => {
+    expect(
+      readCommandArgs(argv('edit', '/b/x.canvas', '--dry-run', '--shot', '/tmp/shots'), true)
+    ).toEqual({
+      ok: true,
+      request: {
+        command: 'edit',
+        board: '/b/x.canvas',
+        dryRun: true,
+        shot: true,
+        out: '/tmp/shots'
+      }
     })
   })
 

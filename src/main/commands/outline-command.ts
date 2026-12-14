@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
-import { countUnreadNodes, parseBoard } from '../../board/board-file'
+import { countUnreadNodes, findUnreadLayouts, parseBoard } from '../../board/board-file'
 import { formatOutline } from '../../board/board-outline'
 import type { OutlineRequest } from './command-args'
 import { finishCommand } from './command-output'
@@ -19,7 +19,8 @@ export async function runOutline(request: OutlineRequest): Promise<void> {
     result = formatOutline(parseBoard(text), {
       ...(request.frame === undefined ? {} : { frame: request.frame }),
       text: request.text,
-      ignored: countUnreadNodes(text)
+      ignored: countUnreadNodes(text),
+      unreadLayouts: findUnreadLayouts(text)
     })
   } catch {
     return finishCommand(1, `盤面ファイルが JSON として読めません: ${boardPath}`)

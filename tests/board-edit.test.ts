@@ -210,6 +210,92 @@ describe('applyBoardEdits', () => {
     })
   })
 
+  it('並べ方のある枠を足すと、layout を位置と大きさの後に flow・gap・padding の順で書く', () => {
+    const result = applyBoardEdits(JSON.stringify({ nodes: [] }), [
+      {
+        type: 'add-frame',
+        id: 'h',
+        label: '',
+        x: 0,
+        y: 0,
+        width: 340,
+        height: 120,
+        layout: { padding: 20, gap: 40, flow: 'row' } as never
+      }
+    ])
+    const frame = JSON.parse(result).nodes[0]
+    expect(Object.keys(frame)).toEqual(['id', 'type', 'x', 'y', 'width', 'height', 'layout'])
+    expect(JSON.stringify(frame.layout)).toBe('{"flow":"row","gap":40,"padding":20}')
+  })
+
+  it('stretch は flow・gap・padding の後に true のときだけ書き、自由な置き方の値は flow だけを書く', () => {
+    const source = JSON.stringify({
+      nodes: [
+        { id: 'g', type: 'group' },
+        { id: 'h', type: 'group', layout: { flow: 'row', gap: 20, padding: 20, stretch: true } }
+      ]
+    })
+    const result = applyBoardEdits(source, [
+      {
+        type: 'set-frame-layout',
+        id: 'g',
+        layout: { stretch: true, flow: 'row', gap: 20, padding: 40 } as never
+      },
+      { type: 'set-frame-layout', id: 'h', layout: { flow: 'free' } }
+    ])
+    const [g, h] = JSON.parse(result).nodes
+    expect(JSON.stringify(g.layout)).toBe('{"flow":"row","gap":20,"padding":40,"stretch":true}')
+    expect(h.layout).toEqual({ flow: 'free' })
+  })
+
+  it('格子は flow の次に columns を書く', () => {
+    const source = JSON.stringify({ nodes: [{ id: 'g', type: 'group' }] })
+    const result = applyBoardEdits(source, [
+      {
+        type: 'set-frame-layout',
+        id: 'g',
+        layout: { gap: 20, padding: 40, flow: 'grid', columns: 2 } as never
+      }
+    ])
+    expect(JSON.stringify(JSON.parse(result).nodes[0].layout)).toBe(
+      '{"flow":"grid","columns":2,"gap":20,"padding":40}'
+    )
+  })
+
+  it('列ごとに積むも flow の次に columns を書く', () => {
+    const source = JSON.stringify({ nodes: [{ id: 'g', type: 'group' }] })
+    const result = applyBoardEdits(source, [
+      {
+        type: 'set-frame-layout',
+        id: 'g',
+        layout: { gap: 40, padding: 40, flow: 'stacks', columns: 3 } as never
+      }
+    ])
+    expect(JSON.stringify(JSON.parse(result).nodes[0].layout)).toBe(
+      '{"flow":"stacks","columns":3,"gap":40,"padding":40}'
+    )
+  })
+
+  it('枠の並べ方を書き換え、null なら項目を消す。枠でないノードには書かない', () => {
+    const source = JSON.stringify({
+      nodes: [
+        { id: 'g', type: 'group', layout: { flow: 'column', gap: 40, padding: 40 }, custom: 1 },
+        { id: 'h', type: 'group' },
+        { id: 'a', type: 'text', text: 'A' }
+      ]
+    })
+    const result = applyBoardEdits(source, [
+      { type: 'set-frame-layout', id: 'g', layout: null },
+      { type: 'set-frame-layout', id: 'h', layout: { flow: 'row', gap: 20, padding: 20 } },
+      { type: 'set-frame-layout', id: 'a', layout: { flow: 'row', gap: 20, padding: 20 } }
+    ])
+    expect(JSON.parse(result).nodes).toEqual([
+      { id: 'g', type: 'group', custom: 1 },
+      { id: 'h', type: 'group', layout: { flow: 'row', gap: 20, padding: 20 } },
+      { id: 'a', type: 'text', text: 'A' }
+    ])
+  })
+
   it('枠がなければ、足した枠は先頭（すべてのカードより下）に入る', () => {
     const source = JSON.stringify({ nodes: [{ id: 'a', type: 'text', text: 'A' }] })
     const result = applyBoardEdits(source, [
@@ -478,6 +564,25 @@ describe('applyBoardEditsWithUndo', () => {
     [
       '枠を足す',
       [{ type: 'add-frame', id: 'm', label: '名前', x: 0, y: 0, width: 10, height: 10 }]
+    ],
+    [
+      '並べ方のある枠を足す',
+      [
+        {
+          type: 'add-frame',
+          id: 'm',
+          label: '',
+          x: 0,
+          y: 0,
+          width: 10,
+          height: 10,
+          layout: { flow: 'column', gap: 40, padding: 40 }
+        }
+      ]
+    ],
+    [
+      '枠に並べ方を書く',
+      [{ type: 'set-frame-layout', id: 'g', layout: { flow: 'row', gap: 20, padding: 40 } }]
     ],
     ['枠の名前を変える', [{ type: 'set-frame-label', id: 'g', label: '新しい名前' }]],
     ['枠の名前を消す', [{ type: 'set-frame-label', id: 'g', label: ' ' }]],
@@ -875,6 +980,38 @@ describe('toBoardEdits', () => {
       ])
     }
     expect(() => toBoardEdits([{ type: 'move-nodes', ids: ['a'], to: 'top' }])).toThrow()
+  })
+
+  it('枠の並べ方は、読める値か null だけを受け取る（省いた gap・padding は 40 にする）', () => {
+    const add = { type: 'add-frame', id: 'g', label: '', x: 0, y: 0, width: 10, height: 10 }
+    expect(toBoardEdits([add, { ...add, layout: { flow: 'row' } }])).toEqual([
+      add,
+      { ...add, layout: { flow: 'row', gap: 40, padding: 40 } }
+    ])
+    expect(() => toBoardEdits([{ ...add, layout: { flow: 'grid' } }])).toThrow()
+    const set = { type: 'set-frame-layout', id: 'g' }
+    expect(
+      toBoardEdits([
+        { ...set, layout: null },
+        { ...set, layout: { flow: 'column', gap: 0, padding: 20 } }
+      ])
+    ).toEqual([
+      { ...set, layout: null },
+      { ...set, layout: { flow: 'column', gap: 0, padding: 20 } }
+    ])
+    expect(() => toBoardEdits([set])).toThrow()
+    expect(() => toBoardEdits([{ ...set, layout: { flow: 'row', gap: -5 } }])).toThrow()
+    // 取り消しで layout を前の値に戻せる
+    const restore = {
+      type: 'restore-fields',
+      target: 'node',
+      id: 'g',
+      set: { layout: { flow: 'row', gap: 20, padding: 20 } },
+      unset: [],
+      order: ['id', 'type', 'layout'],
+      expect: { set: {}, unset: ['layout'] }
+    }
+    expect(toBoardEdits([restore])).toEqual([restore])
   })
 
   it('色はプリセットか #RRGGBB か null だけを受け取る', () => {

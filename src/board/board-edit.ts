@@ -2,7 +2,15 @@
 // 扱わない種類のノードや知らない項目は、そのまま残す
 
 import { NEW_BOARD_INDENT } from './board-create'
-import { isCanvasColor, type CanvasColor, type LineEnd } from './board-model'
+import {
+  hasColumns,
+  isCanvasColor,
+  layoutColumns,
+  readFrameLayout,
+  type CanvasColor,
+  type FrameLayout,
+  type LineEnd
+} from './board-model'
 
 /** ファイルの中の JSON のオブジェクト（ノードや線）。アプリが扱わない項目もそのまま持つ */
 export type JsonObject = Record<string, unknown>
@@ -40,7 +48,7 @@ export interface AddCardEdit {
 }
 
 /** 枠を足す。今ある枠のうち一番後ろの枠のすぐ後（枠の中で一番上）に置く。枠がなければ先頭に置く。
- * 名前が空白だけなら名前の項目は書かない */
+ * 名前が空白だけなら名前の項目は書かない。layout（並べ方）があれば書く */
 export interface AddFrameEdit {
   type: 'add-frame'
   id: string
@@ -49,6 +57,7 @@ export interface AddFrameEdit {
   y: number
   width: number
   height: number
+  layout?: FrameLayout
 }
 
 /** 枠の名前を変える。空白だけなら名前を消す */
@@ -56,6 +65,13 @@ export interface SetFrameLabelEdit {
   type: 'set-frame-label'
   id: string
   label: string
+}
+
+/** 枠の並べ方（`"layout"`）を書く。null なら項目を消す */
+export interface SetFrameLayoutEdit {
+  type: 'set-frame-layout'
+  id: string
+  layout: FrameLayout | null
 }
 
 /** カードか枠の色を変える。null なら色を消す */
@@ -89,11 +105,14 @@ export interface SetTextEdit {
 
 /** ノードを消す。そのノードにつながる線も一緒に消す。
  * expect は、取り消しで足したものを消すときの、足した直後の形。今の形がこれと違うか、線がつながっていれば
- * （自分の操作の後に外から変わったので）消さない。外で消されていれば何もしない */
+ * （自分の操作の後に外から変わったので）消さない。外で消されていれば何もしない。
+ * ignore は expect と比べない項目（位置・大きさと "frame" だけ）。Claude が座標を書かずに足したノードは、
+ * アプリが置いて位置と大きさを書き、"frame" を消すので、外からの変更を戻すときはそれらを比べない */
 export interface RemoveNodeEdit {
   type: 'remove-node'
   id: string
   expect?: JsonObject
+  ignore?: string[]
 }
 
 /** 線を消す。expect は RemoveNodeEdit と同じ（今の形が違えば消さない） */
@@ -160,6 +179,16 @@ export interface RestoreFieldsEdit extends FieldValues {
   expect: FieldValues
 }
 
+/** ノードか線を、前の形（item）にそっくり戻す（外からの変更の取り消し用。取り消しで戻せる項目のほかに、
+ * 線の両端や知らない項目なども変わっていたとき）。ファイルの中の位置は変えない。
+ * expect は変わった直後の形。今の形がこれと違うか、外で消されていれば（その後に変わったので）戻さない */
+export interface ReplaceItemEdit {
+  type: 'replace-item'
+  target: 'node' | 'line'
+  item: JsonObject
+  expect: JsonObject
+}
+
 /** 重なりの順を前の並びに戻す（取り消し用）。ids にあるノードだけを、今いる位置の中で ids の順に並べ替える。
  * expect は自分の操作の直後の並び。今の並びがこれと違えば（外から並べ替えられたので）戻さない。
  * 比べるのは両方にあるノードだけ（外で足されたもの・消されたものは比べない） */
@@ -175,6 +204,7 @@ export type BoardEdit =
   | AddCardEdit
   | AddFrameEdit
   | SetFrameLabelEdit
+  | SetFrameLayoutEdit
   | SetNodeColorEdit
   | SetLineColorEdit
   | MoveNodesEdit
@@ -187,6 +217,7 @@ export type BoardEdit =
   | RestoreNodeEdit
   | RestoreLineEdit
   | RestoreFieldsEdit
+  | ReplaceItemEdit
   | RestoreOrderEdit
 
 /** 編集を当てた結果 */
@@ -198,7 +229,7 @@ export interface EditResult {
 }
 
 // 取り消しで前の値に戻せる項目
-const RESTORABLE_KEYS: readonly string[] = [
+export const RESTORABLE_KEYS: readonly string[] = [
   'x',
   'y',
   'width',
@@ -206,10 +237,13 @@ const RESTORABLE_KEYS: readonly string[] = [
   'text',
   'label',
   'color',
+  'layout',
   'fromEnd',
   'toEnd'
 ]
-const GEOMETRY_KEYS = ['x', 'y', 'width', 'height']
+export const GEOMETRY_KEYS: readonly string[] = ['x', 'y', 'width', 'height']
+// アプリが置いたときに書き換える項目（RemoveNodeEdit の ignore に書けるもの）
+export const PLACED_KEYS: readonly string[] = [...GEOMETRY_KEYS, 'frame']
 // 取り消しで一緒に扱う項目（位置、大きさ、線の両端の形）。どれかが変われば全部を戻す編集に入れ、
 // どれかが外から変わっていれば全部を戻さない（誰も選んでいない組み合わせを作らないため）
 const FIELD_GROUPS: readonly (readonly string[])[] = [
@@ -219,7 +253,7 @@ const FIELD_GROUPS: readonly (readonly string[])[] = [
 ]
 
 /** key と一緒に扱う項目（key を含む） */
-function fieldGroup(key: string): readonly string[] {
+export function fieldGroup(key: string): readonly string[] {
   return FIELD_GROUPS.find((group) => group.includes(key)) ?? [key]
 }
 
@@ -422,7 +456,8 @@ function applyEdit(json: JsonObject, edit: BoardEdit, skip: () => void): BoardEd
         id: edit.id,
         type: 'group',
         ...(edit.label.trim() === '' ? {} : { label: edit.label }),
-        ...roundGeometry(edit)
+        ...roundGeometry(edit),
+        ...(edit.layout === undefined ? {} : { layout: layoutJson(edit.layout) })
       }
       json.nodes = insertInStack(ensureList('nodes'), [frame], isGroupNode)
       return [{ type: 'remove-node', id: edit.id, expect: structuredClone(frame) }]
@@ -434,6 +469,14 @@ function applyEdit(json: JsonObject, edit: BoardEdit, skip: () => void): BoardEd
       return changeFields('node', node, ['label'], () =>
         setOrDelete(node, 'label', edit.label.trim() === '' ? undefined : edit.label)
       )
+    }
+    case 'set-frame-layout': {
+      const node = findNode(edit.id)
+      if (node?.type !== 'group') return []
+      return changeFields('node', node, ['layout'], () => {
+        if (edit.layout === null) delete node.layout
+        else node.layout = layoutJson(edit.layout)
+      })
     }
     case 'set-node-color': {
       const node = findNode(edit.id)
@@ -487,7 +530,8 @@ function applyEdit(json: JsonObject, edit: BoardEdit, skip: () => void): BoardEd
         const attached = list('edges')?.some(
           (line) => isObject(line) && (line.fromNode === edit.id || line.toNode === edit.id)
         )
-        if (!sameJson(node, edit.expect) || attached === true) {
+        const ignore = edit.ignore ?? []
+        if (!sameJson(omitKeys(node, ignore), omitKeys(edit.expect, ignore)) || attached === true) {
           skip()
           return []
         }
@@ -589,6 +633,19 @@ function applyEdit(json: JsonObject, edit: BoardEdit, skip: () => void): BoardEd
         orderKeys(target, edit.order)
       })
     }
+    case 'replace-item': {
+      const key = edit.target === 'node' ? 'nodes' : 'edges'
+      const items = list(key)
+      const index = items?.findIndex((item) => isObject(item) && item.id === edit.item.id) ?? -1
+      // 外で消されたか、変わった直後から外で変わっていたら戻さない
+      if (items === undefined || index === -1 || !sameJson(items[index], edit.expect)) {
+        skip()
+        return []
+      }
+      const current = items[index] as JsonObject
+      items[index] = structuredClone(edit.item)
+      return [{ type: 'replace-item', target: edit.target, item: current, expect: edit.item }]
+    }
     case 'restore-order': {
       const nodes = list('nodes')
       if (nodes === undefined) return []
@@ -663,8 +720,13 @@ function hasValue(item: JsonObject, key: string, values: FieldValues): boolean {
     : !Object.hasOwn(item, key)
 }
 
+/** item から keys の項目を除いた写し */
+function omitKeys(item: JsonObject, keys: readonly string[]): JsonObject {
+  return Object.fromEntries(Object.entries(item).filter(([key]) => !keys.includes(key)))
+}
+
 /** JSON の値として同じか。オブジェクトの項目の並びは比べない */
-function sameJson(a: unknown, b: unknown): boolean {
+export function sameJson(a: unknown, b: unknown): boolean {
   if (a === b) return true
   if (Array.isArray(a) || Array.isArray(b)) {
     return (
@@ -714,6 +776,17 @@ export function toBoardEdits(value: unknown): BoardEdit[] {
     if (isObject(item) && item.type === 'restore-line' && hasId(item.line) && isIndex(item.index)) {
       return { type: 'restore-line', line: item.line, index: item.index }
     }
+    // 前の形にそっくり戻すのは、同じ id のもの（変わった直後の形と前の形の id が同じ）だけ
+    if (
+      isObject(item) &&
+      item.type === 'replace-item' &&
+      (item.target === 'node' || item.target === 'line') &&
+      hasId(item.item) &&
+      hasId(item.expect) &&
+      item.item.id === item.expect.id
+    ) {
+      return { type: 'replace-item', target: item.target, item: item.item, expect: item.expect }
+    }
     if (
       isObject(item) &&
       item.type === 'restore-order' &&
@@ -731,10 +804,21 @@ export function toBoardEdits(value: unknown): BoardEdit[] {
         return { type: 'add-card', id, text: item.text, ...pickGeometry(item) }
       }
       if (item.type === 'add-frame' && typeof item.label === 'string' && hasGeometry(item)) {
-        return { type: 'add-frame', id, label: item.label, ...pickGeometry(item) }
+        const layout = readFrameLayout(item.layout)
+        if (layout !== 'unreadable') {
+          const frame = { type: 'add-frame', id, label: item.label, ...pickGeometry(item) } as const
+          return layout === undefined ? frame : { ...frame, layout }
+        }
       }
       if (item.type === 'set-frame-label' && typeof item.label === 'string') {
         return { type: 'set-frame-label', id, label: item.label }
+      }
+      if (item.type === 'set-frame-layout') {
+        if (item.layout === null) return { type: 'set-frame-layout', id, layout: null }
+        const layout = readFrameLayout(item.layout)
+        if (layout !== undefined && layout !== 'unreadable') {
+          return { type: 'set-frame-layout', id, layout }
+        }
       }
       if (
         (item.type === 'set-node-color' || item.type === 'set-line-color') &&
@@ -749,7 +833,15 @@ export function toBoardEdits(value: unknown): BoardEdit[] {
         if (item.expect === undefined) return { type: item.type, id }
         // 取り消しで足したものを消すときの、足した直後の形
         if (hasId(item.expect) && item.expect.id === id) {
-          return { type: item.type, id, expect: item.expect }
+          if (item.ignore === undefined) return { type: item.type, id, expect: item.expect }
+          // 比べない項目は、ノードの位置・大きさと "frame" だけ
+          if (
+            item.type === 'remove-node' &&
+            isStringList(item.ignore) &&
+            item.ignore.every((key) => PLACED_KEYS.includes(key))
+          ) {
+            return { type: 'remove-node', id, expect: item.expect, ignore: item.ignore }
+          }
         }
       }
       if (
@@ -804,6 +896,20 @@ function roundGeometry({ x, y, width, height }: Geometry): Geometry {
     y: Math.round(y),
     width: Math.round(width),
     height: Math.round(height)
+  }
+}
+
+/** 並べ方を、ファイルに書く形（flow・columns・gap・padding・stretch の順の新しいオブジェクト）にする。
+ * 自由な置き方は flow だけ。columns は格子と列ごとに積むのときだけ、stretch は true のときだけ書く */
+function layoutJson(layout: FrameLayout): JsonObject {
+  if (layout.flow === 'free') return { flow: layout.flow }
+  const { flow, gap, padding, stretch } = layout
+  return {
+    flow,
+    ...(hasColumns(flow) ? { columns: layoutColumns(layout) } : {}),
+    gap: Math.round(gap),
+    padding: Math.round(padding),
+    ...(stretch === true ? { stretch } : {})
   }
 }
 

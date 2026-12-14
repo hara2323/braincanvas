@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
+import type { BoardEdit } from '../../board/board-edit'
 import { parseBoard } from '../../board/board-file'
 import type { Board } from '../../board/board-model'
+import { recordExternalChange } from './board-history'
 
 interface ExternalChanges {
   /** 外からの変更を読めなかったか（JSON の誤り、ファイルが消えた）。次に読めたら false に戻る */
@@ -22,7 +24,8 @@ function readBoardText(text: string | null): Board | null {
 }
 
 /** 外から（Claude などが）盤面ファイルを書き換えたら、すぐ画面に出す（showBoard）。
- * ドラッグや大きさの変更の途中なら、終えてから出す。終えたときの保存の後に、ファイルを読み直して出す */
+ * ドラッグや大きさの変更の途中なら、終えてから出す。終えたときの保存の後に、ファイルを読み直して出す。
+ * 書き換えた 1 回は、届いたときに ⌘Z の 1 回分として覚える（出すのを待つ間も） */
 export function useExternalChanges(
   path: string | null,
   showBoard: (board: Board) => void
@@ -34,7 +37,8 @@ export function useExternalChanges(
   // 待っていた変更を出すために、読み直しを頼んだ回数
   const [reloadRequests, setReloadRequests] = useState(0)
 
-  const onChange = useEffectEvent((text: string | null) => {
+  const onChange = useEffectEvent((text: string | null, undo: BoardEdit[]) => {
+    if (path !== null) recordExternalChange(path, undo)
     const board = readBoardText(text)
     if (board === null) {
       setUnreadable(true)
@@ -49,14 +53,14 @@ export function useExternalChanges(
   })
   useEffect(() => {
     if (path === null) return
-    return window.braincanvas.watchBoard(path, (text) => onChange(text))
+    return window.braincanvas.watchBoard(path, (text, undo) => onChange(text, undo))
   }, [path])
 
   // 待っていた変更は、届いたときと同じ扱いで出す（読み直す間にまたドラッグを始めたら、また待つ）
   useEffect(() => {
     if (reloadRequests === 0 || path === null) return
     window.braincanvas.readBoard(path).then(
-      (text) => onChange(text),
+      ({ text, undo }) => onChange(text, undo),
       () => setUnreadable(true)
     )
   }, [reloadRequests, path])

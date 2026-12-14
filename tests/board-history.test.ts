@@ -44,7 +44,9 @@ describe('BoardHistory', () => {
     history.closeLast('add:n')
     expect(history.mergeIntoLast('add:n', step('text'))).toBe(false)
     history.record(step('add2'), 'add:m')
-    history.forgetLast('add:m')
+    // 忘れた操作を元に戻す編集を返す
+    expect(await ids(history.forgetLast('add:m'))).toEqual(['add2'])
+    expect(history.forgetLast('add:m')).toBeUndefined()
     expect(await ids(history.takeUndo())).toEqual(['add'])
   })
 

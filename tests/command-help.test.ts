@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { ARROWS, OP_FIELDS, SIDES, readEditOps } from '../src/board/edit-ops'
+import { ALIGN_MODES } from '../src/board/align-nodes'
+import { ARROWS, LAYOUT_FLOWS, OP_FIELDS, SIDES, readEditOps } from '../src/board/edit-ops'
 import { FLAG_OPTIONS, VALUE_OPTIONS, type CommandName } from '../src/main/commands/command-args'
 import { commandHelp } from '../src/main/commands/command-help'
 
@@ -48,9 +49,10 @@ describe('commandHelp', () => {
     }
   })
 
-  it('edit の書き方に、位置の書き方と矢印の値が全部ある', () => {
+  it('edit の書き方に、位置の書き方・矢印の値・並べ方の向き・揃え方が全部ある', () => {
     const help = commandHelp('edit')
-    for (const value of [...POSITION_FIELDS, 'start', 'end', ...ARROWS]) {
+    const values = [...POSITION_FIELDS, 'start', 'end', ...ARROWS, ...LAYOUT_FLOWS, ...ALIGN_MODES]
+    for (const value of values) {
       expect(help, value).toContain(`"${value}"`)
     }
   })

@@ -5,6 +5,17 @@ import { boxContains, type Geometry } from './board-edit'
 export type AlignMode =
   'left' | 'center-x' | 'right' | 'top' | 'center-y' | 'bottom' | 'distribute-x' | 'distribute-y'
 
+export const ALIGN_MODES: readonly string[] = [
+  'left',
+  'center-x',
+  'right',
+  'top',
+  'center-y',
+  'bottom',
+  'distribute-x',
+  'distribute-y'
+] satisfies AlignMode[]
+
 /** 揃える対象のノード（カードか枠）の位置と大きさ */
 export interface AlignNode extends Geometry {
   id: string

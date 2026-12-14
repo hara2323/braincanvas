@@ -71,14 +71,24 @@ export function placeCopy(
   }
 }
 
-/** 貼ったものを盤面ファイルに書く編集。カードは並びの末尾に、枠は最後の枠のすぐ後に、貼るものの順のまま入る */
+/** 貼ったものを盤面ファイルに書く編集。カードは並びの末尾に、枠は最後の枠のすぐ後に、貼るものの順のまま入る。
+ * 枠の並べ方（layout）も写す */
 export function pasteEdits(placed: Board): BoardEdit[] {
   const nodeEdits = placed.nodes.flatMap((node): BoardEdit[] => {
     const { id, x, y, width, height } = node
     const add: BoardEdit =
       node.type === 'text'
         ? { type: 'add-card', id, text: node.text, x, y, width, height }
-        : { type: 'add-frame', id, label: node.label ?? '', x, y, width, height }
+        : {
+            type: 'add-frame',
+            id,
+            label: node.label ?? '',
+            x,
+            y,
+            width,
+            height,
+            ...(node.layout === undefined ? {} : { layout: node.layout })
+          }
     return node.color === undefined
       ? [add]
       : [add, { type: 'set-node-color', id, color: node.color }]

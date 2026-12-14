@@ -11,6 +11,8 @@ interface NodeOrderMenu {
   onOpenChange: (open: boolean, details: { cancel: () => void }) => void
   /** メニューを当てたノードを、重なりの順で移す */
   moveTo: (to: StackMove) => void
+  /** メニューを当てたノードの id（開いたときに決まる） */
+  menuNodeIds: string[]
 }
 
 /** カードと枠の右クリックのメニュー（最前面へ・1 つ前面へ・1 つ背面へ・最背面へ）。
@@ -69,5 +71,5 @@ export function useNodeOrderMenu(
     saveStep([{ type: 'move-nodes', ids, to }])
   }
 
-  return { onNodeContextMenu, onSelectionContextMenu, onOpenChange, moveTo }
+  return { onNodeContextMenu, onSelectionContextMenu, onOpenChange, moveTo, menuNodeIds }
 }
